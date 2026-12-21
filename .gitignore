@@ -1,0 +1,12 @@
+# No versionar credenciales de Firebase (contienen la apiKey del proyecto)
+firebase-config.js
+
+# Backups locales descargados desde la app
+GraficaPro_backup_*.json
+
+# Archivos temporales del sistema / editores
+Thumbs.db
+desktop.ini
+.DS_Store
+*~
+*.tmp

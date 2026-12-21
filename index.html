@@ -1152,6 +1152,7 @@ function cotNumDec(v){
 function cotFmt(n){return (n==null||isNaN(n))?'—':Math.round(n).toLocaleString('es-AR');}
 function cotFmtDec(n,d=2){return (n==null||isNaN(n))?'':Number(n).toLocaleString('es-AR',{minimumFractionDigits:0,maximumFractionDigits:d});}
 function cotCfg(){return Object.assign({},COT_CONFIG_DEFAULT,S.cotConfig||{});}
+function _lamMinCfg(){const v=cotCfg().lamMin;return v!=null?+v:30000;}
 function cotDolarEfectivo(){const c=cotCfg();return c.dolarNominal*(1+c.spreadPct/100);}
 function cotCostoXMilPapel(p){
   if(p.fijo!=null&&p.fijo>0)return p.fijo;
@@ -2034,6 +2035,7 @@ function rCostos(){
       <span style="color:#888">siempre para arriba: hasta $ 50.000 a múltiplos de 500 · hasta $ 200.000 de 1.000 · hasta $ 1.000.000 de 5.000 · más, de 10.000 (ej. 360.838 → 365.000)</span></label></div>
     ${fila('Calle horizontal ↔','calleCm',cotCalleHV({}).h,'cm libres entre columnas de piezas (a lo largo del pliego). En cada trabajo se puede cambiar; corte seco = 0')}
     ${fila('Calle vertical ↕','calleVCm',cotCalleHV({}).v,'cm libres entre filas de piezas. Estuches: mínimo entre cortes en cada sentido')}
+    ${fila('Mínimo del laminador','lamMin',(c.lamMin!=null?c.lamMin:30000),'$ por trabajo — si el laminado calculado da menos, se cobra este mínimo')}
     ${fila('Kilos por caja','kgPorCaja',c.kgPorCaja,'kg — en el costeo, CAJAS en modo "cajas por peso" suma 1 caja cada estos kilos del trabajo')}
     ${fila('Ancho de guillotina','guillotinaCm',c.guillotinaCm,'cm — largo máximo de corte (decide si un pliego se puede cortar cruzado)')}
     <div style="font-size:11px;color:#888;margin-top:10px"><i class="ti ti-info-circle"></i> El dólar BNA venta se <b>actualiza solo</b> (dolarapi.com) de lunes a viernes a las 10, 11, 12, 13, 14 y 15 h${c.dolarAuto&&c.dolarAuto.cuando?` — última: <b style="color:#1a7f37">${cotEsc(c.dolarAuto.cuando)}</b> ($ ${cotFmtDec(+c.dolarAuto.valor,2)}${+c.dolarAuto.anterior&&+c.dolarAuto.anterior!==+c.dolarAuto.valor?`, antes $ ${cotFmtDec(+c.dolarAuto.anterior,2)}`:''})`:''}. Lo usan todos los costeos y la cláusula dólar del presupuesto. Si lo escribís a mano o usás "Traer BNA", vale hasta el próximo horario.</div>
@@ -2767,7 +2769,7 @@ function cotCalc(w,cantOverride){
   const _mctx={millares:millaresT,pesoKg,kgCaja:Math.max(1,+cfg.kgPorCaja||20)};
   let manCosto=0;const manDet=[];(w.manuales||[]).forEach((m,i)=>{const mm=_manMonto(m,cant,_cantBase,_mctx);manCosto+=mm;manDet.push({idx:i,cantCalc:_manCantCalc(m,cant,_mctx),costo:mm});});
   // Mínimo del laminador (arranque de trabajo): si hay laminado y da menos del mínimo, se cobra el mínimo
-  const LAM_MIN=(cfg.lamMin!=null?+cfg.lamMin:30000);
+  const LAM_MIN=_lamMinCfg();
   const lamCostoRaw=lamCosto;
   let lamMinAplicado=false,lamMinEnPieza=false;
   if(lamCosto>0&&lamCosto<LAM_MIN){
@@ -2829,7 +2831,7 @@ function cotLamDet(pd){
     t+=` <span style="color:#c62828;font-weight:700"><i class="ti ti-alert-triangle"></i> La medida a laminar (${ldim}) es más grande que el pliego (${pdim})</span>`;
   }
   if(pd.lamMin)t+=` <span style="color:#a35b00;font-weight:700">· calc $ ${cotFmt(pd.lamCostoRaw||0)} → mínimo laminador $ ${cotFmt(pd.lamCosto)}</span>`;
-  else if(pd.lamCosto>0&&pd.lamCosto<30000)t+=` <span style="color:#a35b00;font-weight:600">· el laminador cobra mínimo $30.000 por trabajo (se ajusta en el total)</span>`;
+  else if(pd.lamCosto>0&&pd.lamCosto<_lamMinCfg())t+=` <span style="color:#a35b00;font-weight:600">· el laminador cobra mínimo $${cotFmt(_lamMinCfg())} por trabajo (se ajusta en el total)</span>`;
   return t;
 }
 // Nombre del laminado sin la medida de la tabla ("OPP MATE/BTE 65x47,5" → "OPP MATE/BTE"): la medida sale del pliego
@@ -10643,6 +10645,77 @@ function aiPasteHandler(e){
   for(const it of items){if(it&&it.type&&it.type.indexOf('image')===0){const f=it.getAsFile();if(f)files.push(f);}}
   if(files.length){e.preventDefault();aiAddFiles(files);}
 }
+// ── Aprender de las cotizaciones anteriores ──
+// Busca los ítems ya costeados más parecidos al pedido (mismo cliente, palabras, medidas) y le pasa a la IA
+// cómo los armó Esteban: máquina, papel, medida, poses, colores, laminado, procesos, redacción y precio.
+function _aiNorm(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');}
+const _AI_STOP=new Set('para con los las del que por una uno unos unas este esta como cada sin mas cotizar cotizacion presupuesto precio favor hola gracias necesito quiero pasar pasame cantidad cantidades medida medidas'.split(' '));
+function _aiToks(s){return [...new Set(_aiNorm(s).replace(/(\d)[,.](\d)/g,'$1$2').split(/[^a-z0-9ñ]+/).filter(t=>(t.length>=3&&!_AI_STOP.has(t))||/^\d{2,}$/.test(t)))];}
+function _aiResumenCosteo(w){
+  if(!w)return null;
+  const nomOtro=c=>{const o=(S.cotOtros||[]).find(x=>x&&x.codigo===+c);return o?String(o.concepto||'').trim():'';};
+  const piezas=(w.piezas||[]).slice(0,6).map(p=>{
+    const pap=(S.cotPapeles||[]).find(x=>x&&x.codigo===p.papelCod);
+    const imp=(S.cotImpresion||[]).find(x=>x&&x.codigo===p.impCod);
+    const lam=p.lamCod?(S.cotLaminados||[]).find(x=>x&&x.codigo===+p.lamCod):null;
+    const r={pieza:p.nombre||'',medida:(p.piezaW&&p.piezaH)?(p.piezaW+'x'+p.piezaH):'',poses:p.posturas||1,
+      papel:pap?String(pap.descripcion||'').trim():((p.papelCustom&&p.papelCustom.gramaje)?'papel especial '+p.papelCustom.gramaje+'g':''),
+      maquina:cotMaqDeP(p),impresion:imp?String(imp.descripcion||imp.colores||'').trim():''};
+    if(lam)r.laminado=String(lam.material||'').trim()+((+p.lamCaras||1)>1?' f/d':'');
+    if((+p.cantMult||1)>1)r.porUnidad=+p.cantMult;
+    const pr=(p.procesos||[]).map(x=>nomOtro(x.cod)||x.concepto||'').filter(Boolean);if(pr.length)r.procesos=pr;
+    return r;});
+  const otros=(w.otros||[]).map(o=>nomOtro(o.cod)).concat((w.manuales||[]).map(m=>String(m.concepto||m.nombre||'').trim())).filter(Boolean);
+  const r={piezas};if(otros.length)r.otros=[...new Set(otros)].slice(0,12);
+  if(w.terc&&(w.terc.on||w.terc.prov))r.tercerizado=String(w.terc.prov||w.terc.proveedor||'sí');
+  if(w.margenPct)r.margen=w.margenPct+'%';
+  return r;
+}
+function aiEjemplosCot(pedido,cliId){
+  const qt=_aiToks(pedido);if(!qt.length&&!cliId)return [];
+  const cands=[];
+  (S.cotizaciones||[]).forEach(c=>{
+    if(!c||!Array.isArray(c.itemsVariantes))return;
+    const cli=(S.clientes||[]).find(x=>x.id===c.clienteId);
+    c.itemsVariantes.forEach((it,ix)=>{
+      if(!it||!it.costeo)return;
+      const tk=new Set(_aiToks((it.nombre||'')+' '+(it.desc||'')+' '+(it.tipoTrabajo||c.tipoTrabajo||'')));
+      let s=0;qt.forEach(t=>{if(tk.has(t))s+=/^\d+$/.test(t)?1.5:1;});
+      if(cliId&&String(c.clienteId)===String(cliId))s+=3;
+      if(s<2)return;
+      if(c.estado==='aprobada')s+=1;else if(c.estado==='rechazada')s-=0.5;
+      cands.push({s,f:c.fecha||'',c,it,ix,cli});
+    });
+  });
+  cands.sort((a,b)=>b.s-a.s||String(b.f).localeCompare(String(a.f)));
+  const out=[],porCot={};
+  for(const x of cands){
+    if(out.length>=8)break;
+    if((porCot[x.c.id]||0)>=2)continue;porCot[x.c.id]=(porCot[x.c.id]||0)+1;
+    out.push(Object.assign({ref:x.c.num+(x.c.itemsVariantes.length>1?'#'+(x.ix+1):''),fecha:x.c.fecha||'',cliente:x.cli?x.cli.nombre:'',estado:x.c.estado||'',
+      tipoTrabajo:x.it.tipoTrabajo||x.c.tipoTrabajo||'',nombre:x.it.nombre||'',descripcion:String(x.it.desc||'').slice(0,300),
+      precios:(x.it.filas||[]).filter(f=>f&&f.qty).slice(0,5).map(f=>({cantidad:f.qty,unitario:Math.round(f.precio||0),total:Math.round(f.subtotal||0)}))},
+      _aiResumenCosteo(x.it.costeo)||{}));
+  }
+  return out;
+}
+// Busca el ítem de una cotización anterior por su referencia ("C-0412" o "C-0412#2")
+function _aiItemPorRef(ref){
+  const m=String(ref||'').trim().match(/^([^#\s]+)(?:#(\d+))?/);if(!m)return null;
+  const c=(S.cotizaciones||[]).find(x=>x&&String(x.num)===m[1]);if(!c||!Array.isArray(c.itemsVariantes))return null;
+  const it=c.itemsVariantes[m[2]?(+m[2]-1):0];return (it&&it.costeo)?{c,it}:null;
+}
+// Botón "Usar el armado de C-xxxx": copia ese costeo (con los precios de HOY) al ítem y lo abre para revisarlo
+function aiUsarRef(ii){
+  _leerItemsDOMNuevo();
+  const item=_itemsState()[ii];if(!item||!item.aiRef)return;
+  const r=_aiItemPorRef(item.aiRef);if(!r){alert('No encontré la cotización '+item.aiRef+'.');return;}
+  const w=JSON.parse(JSON.stringify(r.it.costeo));
+  const q=+((item.filas||[])[0]||{}).qty||0;if(q>0)w.cantidad=q;
+  w.id=null;w.nombre=item.nombre||w.nombre;w.descripcion=item.desc||w.descripcion;w.variantes=[];
+  item.costeo=w;
+  cotDesdeItem(ii);
+}
 async function aiInterpretar(){
   const t=Q('ai-pedido');if(!t)return;const pedido=t.value.trim();
   const imagenes=aiImgsState().map(im=>({mediaType:im.mediaType,data:im.data})).filter(im=>im.data);
@@ -10659,7 +10732,8 @@ async function aiInterpretar(){
     const maquinasExtra=cotMaqExtra().map(m=>({nombre:m.nombre,a:m.a||0,b:m.b||0}));
     // Esqueleto de estructuras por familia: para que la IA arme la cotización con los ítems típicos
     const estructuras=(S.cotEstructuras||[]).map(e=>({familia:e.nombre,tipoTrabajo:e.tipoTrabajo||'',items:(e.items||[]).map(it=>({nombre:it.nombre,tipo:it.tipo,opcional:!!it.opcional,nota:it.nota||''}))})).slice(0,20);
-    const contexto={tiposTrabajo:S.tiposTrabajo||[],maquinas,maquinasExtra,materiales,laminados,procesos,estructuras};
+    let ejemplos=[];try{ejemplos=aiEjemplosCot(pedido,Q('cot-id')?Q('cot-id').value:'');}catch(e){console.warn('ejemplos IA',e);}
+    const contexto={tiposTrabajo:S.tiposTrabajo||[],maquinas,maquinasExtra,materiales,laminados,procesos,estructuras,ejemplos};
     // La IA solo atiende a usuarios logueados: se manda el token de Firebase (lo verifica la función en Netlify)
     let _tok='';try{if(currentUser&&typeof currentUser.getIdToken==='function')_tok=await currentUser.getIdToken();}catch(e){}
     const resp=await fetch('/.netlify/functions/interpretar',{method:'POST',headers:{'content-type':'application/json','authorization':'Bearer '+_tok},body:JSON.stringify({pedido,contexto,imagenes})});
@@ -10907,6 +10981,7 @@ function aiAplicar(data){
     const desc=(ai.descripcion||'').trim();
     const rol=['pieza','insumo','proceso','manoobra'].includes(ai.rol)?ai.rol:'';
     const it={nombre:String(ai.nombre||'').slice(0,60),desc,filas,aiSug:{maquina:ai.maquina||'',material:ai.material||'',gramaje:ai.gramaje||'',medidaAbierta:ai.medidaAbierta||null,medidaCerrada:ai.medidaCerrada||'',colores:ai.colores||'',laminado:ai.laminado||null,revista:ai.revista||null,procesos:Array.isArray(ai.procesos)?ai.procesos:[]}};
+    if(ai.referencia&&_aiItemPorRef(ai.referencia))it.aiRef=String(ai.referencia).trim();
     if(rol)it.estrTipo=rol;if(familia)it.estrFamilia=familia;
     items.push(it);
   });
@@ -10952,6 +11027,7 @@ function _renderItems(){
     h+=`<textarea placeholder="Descripción completa del trabajo (medidas, papel, colores, terminaciones...)" class="id2" data-ii="${ii}" rows="2" oninput="onItemDesc(${ii},this.value)" style="width:100%;font-size:12px;margin-top:5px;padding:6px 9px;line-height:1.5;resize:vertical;min-height:46px;border:1px solid rgba(0,0,0,.14);border-radius:6px">${(item.desc||'').replace(/</g,'&lt;')}</textarea>`;
     h+=(()=>{const ref=(item.filas||[]).filter(f=>f.costo||f.ventaCalc);if(!ref.length)return '';return `<div style="font-size:10px;color:#888;margin-top:4px;line-height:1.5">${ref.map(f=>`<span style="white-space:nowrap">${$n(f.qty)}u · costo $${$n(f.costo||0)} · sug. $${$n(cotRedondearVenta(f.ventaCalc||0))}${f.manual?` · <span style="color:#1a7f37;font-weight:700">definitivo $${$n(f.subtotal||0)}</span>`:''}</span>`).join(' &nbsp;|&nbsp; ')}</div>`;})();
     if(item.aiSug){const s=item.aiSug;const parts=[s.maquina?'Máq '+s.maquina:'',s.material?s.material+(s.gramaje?' '+s.gramaje+'g':''):'',(s.medidaAbierta&&(s.medidaAbierta.ancho||s.medidaAbierta.alto))?'abierto '+(s.medidaAbierta.ancho||'?')+'x'+(s.medidaAbierta.alto||'?'):'',s.medidaCerrada?'cerrado '+s.medidaCerrada:'',s.colores||'',(s.procesos&&s.procesos.length)?s.procesos.join(', '):''].filter(Boolean);if(parts.length)h+=`<div style="font-size:10px;color:#6b28b6;margin-top:3px"><i class="ti ti-lock" style="font-size:9px"></i> Interno IA (no sale en PDF): ${parts.join(' · ')} <span style="color:#aaa">· se usa al costear</span></div>`;}
+    if(item.aiRef&&!item.costeo&&(typeof puedeVerFinanzas!=='function'||puedeVerFinanzas())){const r=_aiItemPorRef(item.aiRef);if(r){const f0r=(r.it.filas||[])[0]||{};h+=`<div style="font-size:11px;margin-top:4px;background:#f3ecfb;border-radius:6px;padding:4px 8px;color:#6b28b6"><i class="ti ti-history"></i> Se parece a <b>${cotEsc(item.aiRef)}</b> (${cotEsc(r.it.nombre||'')}${f0r.qty?' · '+$n(f0r.qty)+'u a $'+$n(f0r.subtotal||0):''}${r.c.fecha?' · '+cotEsc(r.c.fecha):''}) <button onclick="aiUsarRef(${ii})" title="Copia ese costeo (piezas, papel, máquina, procesos) con los precios de hoy y lo abre para revisarlo" style="font-size:10px;padding:2px 8px;margin-left:6px;background:#6b28b6;color:#fff;border-color:#6b28b6"><i class="ti ti-copy"></i> Usar ese armado</button></div>`;}}
     h+=`</div>`;
     // Filas de variantes (fila 1, 2, 3...)
     if(hasVars){
