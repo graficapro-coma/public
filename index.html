@@ -78,6 +78,13 @@ body.modo-taller .main{margin-left:0 !important;padding:12px !important}
   .fr .fg{min-width:100%}
   .mt2{font-size:15px}
 }
+
+/* Vista de la OT: casi a pantalla completa, en 3 columnas (en pantallas chicas se apilan) */
+.sw .sw-x{position:absolute;right:6px;top:50%;transform:translateY(-50%);border:none;background:#eee;color:#555;border-radius:50%;width:22px;height:22px;min-width:0;padding:0;font-size:11px;cursor:pointer;line-height:22px}
+.mod.full{width:97vw;max-width:1600px;max-height:95vh}
+.ot3{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:18px;align-items:start}
+.ot3>div{min-width:0}
+.mod.full .mf{position:sticky;bottom:-18px;background:#fff;padding:10px 0;z-index:2}
 </style>
 </head>
 <body>
@@ -97,6 +104,7 @@ body.modo-taller .main{margin-left:0 !important;padding:12px !important}
   <div class="ni" onclick="nav('seg')"><i class="ti ti-traffic-lights"></i>Seguimiento</div>
   <div class="ni" onclick="nav('papel')"><i class="ti ti-stack"></i>Pedidos de papel</div>
   <div class="ni" onclick="nav('insumos')"><i class="ti ti-flask"></i>Stock de insumos</div>
+  <div class="ni" onclick="nav('xerox')"><i class="ti ti-printer"></i>Xerox</div>
   <div class="ni" onclick="nav('plan')"><i class="ti ti-calendar-event"></i>Planificación <span id="badge-plan" style="display:none;margin-left:auto;background:#c0392b;color:#fff;border-radius:10px;padding:0 7px;font-size:10px;font-weight:700;line-height:17px"></span></div>
   <div class="ni" onclick="nav('entregas')"><i class="ti ti-truck-delivery"></i>Entregas y fletes</div>
   <div class="ni" onclick="nav('reparto')" title="Confirmar entregas desde el celular, con la foto del remito"><i class="ti ti-device-mobile"></i>Reparto (celu)</div>
@@ -212,7 +220,7 @@ async function initFirebase(){
 // Colecciones que usan subcollections (una doc por registro)
 const COL_KEYS=['clientes','proveedores','cotizaciones','ordenes','remitos','fichas','gastos','cotTrabajos','recurrentes']; // recurrentes: catálogo de artículos que un cliente pide todos los meses (un doc por artículo)
 // Colecciones que siguen como blob (configuración liviana)
-const BLOB_KEYS=['procesos','maquinas','externos','fletes','planificacion','ids','analCostos','recursosAnal','tiposTrabajo','stockPapel','stockMovs','vendedores','cotPapeles','cotImpresion','cotChapas','cotLaminados','cotOtros','cotConfig','insumosItems','insumosMovs','cotEstructuras','externosInfo','cotPapelCat'];
+const BLOB_KEYS=['procesos','maquinas','externos','fletes','planificacion','ids','analCostos','recursosAnal','tiposTrabajo','stockPapel','stockMovs','vendedores','cotPapeles','cotImpresion','cotChapas','cotLaminados','cotOtros','cotConfig','insumosItems','insumosMovs','cotEstructuras','externosInfo','cotPapelCat','xerox'];
 
 // Marca de "no se pudo leer" (error o demora): distinto de null, que significa "todavía no existe"
 const LD_FALLA={falla:true};
@@ -355,6 +363,7 @@ let S={
   ids:{cot:1,ot:1,rem:1,fac:1,cob:1,ficha:1},
   cotPapeles:[],cotImpresion:[],cotChapas:[],cotLaminados:[],cotOtros:[],cotConfig:{},cotTrabajos:[],
   cotEstructuras:[], // [{id,nombre,tipoTrabajo,items:[{nombre,tipo,opcional,nota,defMaterial,defColores}]}]
+  xerox:{},          // insumos, contador y cambios de la Xerox
   externosInfo:{}    // datos de cada proveedor externo (la lista de nombres es S.externos): {nombre:{rubro,contacto,tel,obs}}
 };
 
@@ -670,11 +679,12 @@ async function dolarAutoActualizar(forzar){
       if(typeof toast==='function')toast('Dólar BNA: la API dice $ '+venta+' (antes $ '+ant+'). No se aplicó solo: revisalo en Tablas de costos.');return;}
     const a=_ahoraAR();
     S.cotConfig.dolarNominal=venta;
+    _dolarHistReg(venta,ant);
     S.cotConfig.dolarAuto={turno,valor:venta,anterior:ant,cuando:a?`${String(a.d).padStart(2,'0')}/${String(a.mo).padStart(2,'0')} ${String(a.h).padStart(2,'0')}:${String(a.mi).padStart(2,'0')}`:'',fuenteFecha:String(j.fechaActualizacion||'')};
     _bnaDolar=Math.round(venta);_bnaTope=Math.round(venta*1.03);_bnaTs=Date.now();
     await costosSave('cotConfig');
     // refrescar lo que esté a la vista (Tablas de costos / costeo abierto)
-    try{const de=Q('cot-dolar-efectivo');if(de)de.textContent='$ '+cotFmtDec(cotDolarEfectivo(),2);if(window._cotEmbed)cotSync();else if(typeof curPg!=='undefined'&&curPg==='costos')render();}catch(e){}
+    try{const de=Q('cot-dolar-efectivo');if(de)de.textContent='$ '+cotFmtDec(cotDolarEfectivo(),2);if(window._cotEmbed)cotSync();else if(typeof curPg!=='undefined'&&(curPg==='costos'||curPg==='dash'))render();}catch(e){}
   }catch(e){console.warn('Dólar automático: no se pudo consultar',e);}
   finally{window._dolarAutoEnCurso=false;}
 }
@@ -1117,7 +1127,30 @@ function alfa(a){return[...a].sort((x,y)=>x.nombre.localeCompare(y.nombre,'es',{
 function esc(q){return q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');}
 function durStr(ms){if(ms<0)ms=0;const m=Math.floor(ms/60000),h=Math.floor(m/60),d=Math.floor(h/24);const hh=h%24,mm=m%60;let s='';if(d>0)s+=d+'d ';if(hh>0||d>0)s+=hh+'h ';s+=mm+'m';return s.trim();}
 function fmtHora(iso){if(!iso)return'';const d=new Date(iso);return d.toLocaleDateString('es-AR')+' '+d.toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'});}
-function hl(txt,q){if(!q||!txt)return txt||'';return txt.replace(new RegExp('('+esc(q)+')','gi'),'<mark>$1</mark>');}
+function hl(txt,q){if(!q||!txt)return txt||'';const w=String(q).split(/\s+/).filter(Boolean).map(esc);return w.length?String(txt).replace(new RegExp('('+w.join('|')+')','gi'),'<mark>$1</mark>'):txt;}
+// ── BUSCADOR COMÚN de toda la app: cada palabra es un filtro (todas tienen que aparecer, en cualquier orden), sin tildes ni mayúsculas
+const _sinT=s=>String(s==null?'':s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/×/g,'x');
+function _palabras(q){return _sinT(q).replace(/(\d)\s*x\s*(?=\d)/g,'$1x').split(/\s+/).filter(Boolean);} // "20 x 20" sigue siendo una medida
+function busca(q,campos){const qs=_palabras(q);if(!qs.length)return true;const t=_sinT([].concat(campos).filter(x=>x!=null&&typeof x!=='object').join(' ')).replace(/\s+/g,'');return qs.every(w=>t.includes(w));}
+const _textos=o=>o?Object.values(o).filter(v=>typeof v==='string'||typeof v==='number'):[];
+function _cliCampos(id){const c=(S.clientes||[]).find(x=>x.id===id);return c?[c.nombre,c.fantasia]:[cNom(id)];}
+function _otCampos(o){
+  const cot=o.cotId?(S.cotizaciones||[]).find(c=>c.id==o.cotId):null;
+  return [o.num,o.descripcion,o.nombreCorto,o.vendedor].concat(_cliCampos(o.clienteId),_textos(o.material),_textos(o.impresion),
+    (o.terminacion||[]).map(t=>t.nombre+' '+(t.detalle||'')),(o.pasos||[]).map(p=>p.nombre+' '+(p.extDestino||'')),
+    cot?[cot.num].concat((cot.itemsVariantes||[]).map(i=>(i.nombre||'')+' '+(i.desc||''))):[]);
+}
+// Botón "limpiar" (×) en todos los casilleros de búsqueda, incluidos los de las ventanas
+function _decorarBuscadores(){
+  document.querySelectorAll('.sw input').forEach(inp=>{
+    if(inp.dataset.lim)return;inp.dataset.lim='1';
+    const b=document.createElement('button');b.type='button';b.textContent='✕';b.title='Limpiar búsqueda';b.className='sw-x';
+    const ver=()=>{b.style.display=inp.value?'':'none';const i=inp.parentNode.querySelector('.si');if(i)i.style.display=inp.value?'none':'';};
+    b.onclick=()=>{inp.value='';inp.dispatchEvent(new Event('input',{bubbles:true}));ver();inp.focus();};
+    inp.addEventListener('input',ver);inp.parentNode.appendChild(b);ver();
+  });
+}
+new MutationObserver(()=>_decorarBuscadores()).observe(document.documentElement,{childList:true,subtree:true});
 function ivaBadge(v){const m={RI:'bi',MT:'ba',EX:'bt',CF:'bgr'};const l={RI:'R.Inscripto',MT:'Monotributista',EX:'Exento',CF:'Cons.Final'};return v?`<span class="badge ${m[v]||'bgr'}">${l[v]||v}</span>`:''}
 function stBadge(e){
   const m={borrador:'bgr',enviada:'bi',aprobada:'bg2',rechazada:'br',pendiente:'ba',en_produccion:'bi',externo:'bp2',lista:'bt',entregada:'bg2',cancelada:'br',emitida:'bi',pagada:'bg2',emitido:'bi',entregado:'bg2',activa:'bg2'};
@@ -1153,6 +1186,23 @@ function cotFmt(n){return (n==null||isNaN(n))?'—':Math.round(n).toLocaleString
 function cotFmtDec(n,d=2){return (n==null||isNaN(n))?'':Number(n).toLocaleString('es-AR',{minimumFractionDigits:0,maximumFractionDigits:d});}
 function cotCfg(){return Object.assign({},COT_CONFIG_DEFAULT,S.cotConfig||{});}
 function _lamMinCfg(){const v=cotCfg().lamMin;return v!=null?+v:30000;}
+function _hoyLocal(){return new Date().toLocaleDateString('sv-SE');} // AAAA-MM-DD en hora local
+// Historial del dólar BNA (un valor por día) para ver la variación en el Panel
+function _dolarHistReg(v,previo){
+  if(!(v>0)||!S.cotConfig)return;
+  const hoy=_hoyLocal(),h=Object.assign({},S.cotConfig.dolarHist||{});
+  if(!Object.keys(h).length&&previo>0){const a=new Date();a.setDate(a.getDate()-1);h[a.toLocaleDateString('sv-SE')]=previo;} // primer registro: el valor que había
+  h[hoy]=v;
+  Object.keys(h).sort().slice(0,-60).forEach(k=>delete h[k]);
+  S.cotConfig.dolarHist=h;
+}
+// Variación contra el último día registrado anterior a "desde" (null si no hay dato)
+function _dolarVar(desde){
+  const h=(S.cotConfig&&S.cotConfig.dolarHist)||{},act=+cotCfg().dolarNominal||0;
+  const k=Object.keys(h).filter(d=>d<desde).sort().pop();
+  if(!k||!(+h[k]>0)||!(act>0))return null;
+  return {fecha:k,antes:+h[k],dif:act-h[k],pct:(act/h[k]-1)*100};
+}
 function cotDolarEfectivo(){const c=cotCfg();return c.dolarNominal*(1+c.spreadPct/100);}
 function cotCostoXMilPapel(p){
   if(p.fijo!=null&&p.fijo>0)return p.fijo;
@@ -1374,8 +1424,9 @@ function cotPapelOpciones(p,maqForzada){
       if(!(x.poses>0)||x.cu==null)return;
       const pl1=p.personalizado?Math.ceil(cantEf):Math.ceil(cantEf/x.poses),tot=(pl1+dem)*E;
       const papel=tot*(x.ars/(x.cortes||1));
-      const im=impDe(x.maq);let imp=0,chq=0;
-      if(im){
+      const im=p.sinImp?null:impDe(x.maq);let imp=0,chq=0;
+      if(p.sinImp){/* papel en blanco: se compara solo papel (y laminado) */}
+      else if(im){
         if(im.digital||im.maquina==='Xerox')imp=tot*(+im.primerMillar||0)*dol;
         else{const m1=pl1/1000;imp=E*(m1>1?(+im.primerMillar||0)+(m1-1)*(+im.millarSiguiente||0):(+im.primerMillar||0));}
         chq=(im.digital||im.maquina==='Xerox')?0:(+im.chapas||+p.chapasCant||0);
@@ -1643,6 +1694,7 @@ function costosCfgEdit(campo,val){
   const nuevo=cotNumDec(val),ant=+cotCfg()[campo]||0;
   if(campo==='dolarNominal'&&ant>0&&nuevo>0&&(nuevo>ant*1.5||nuevo<ant*0.5)&&!confirm(`¿Seguro? El dólar cambia de ${cotFmtDec(ant,2)} a ${cotFmtDec(nuevo,2)}.`)){render();return;}
   S.cotConfig[campo]=nuevo;
+  if(campo==='dolarNominal')_dolarHistReg(nuevo,ant);
   clearTimeout(window._costosSaveT);window._costosSaveT=setTimeout(()=>costosSave('cotConfig'),700);
   const de=Q('cot-dolar-efectivo');if(de)de.textContent='$ '+cotFmtDec(cotDolarEfectivo(),2);
 }
@@ -1655,7 +1707,7 @@ async function costosTraerBNA(){
     if(!venta)throw new Error('sin dato');
     if(confirm('Dólar oficial venta hoy: $ '+venta.toLocaleString('es-AR')+'\n¿Aplicar como dólar nominal?')){
       if(!S.cotConfig)S.cotConfig=Object.assign({},COT_CONFIG_DEFAULT);
-      S.cotConfig.dolarNominal=venta;
+      _dolarHistReg(venta,+cotCfg().dolarNominal||0);S.cotConfig.dolarNominal=venta;
       await costosSave('cotConfig');render();
     }
   }catch(e){alert('No se pudo consultar la cotización. Cargala a mano.\n('+e.message+')');}
@@ -2080,6 +2132,220 @@ function numeracionEd(key,val){
 }
 // ==================== FIN MÓDULO TABLAS DE COSTOS ====================
 
+// ==================== MÓDULO XEROX (insumos, contador, cambios, compras y costo por pliego) ====================
+// Todo en u$s SIN IVA; lo que se factura en pesos se compara con el dólar BNA venta del día de la factura.
+const X_ITEMS=[
+  {k:'tn',n:'Toner negro',g:'toner',cod:'006R01646',ref:9000,usd:117,c:'#111',t:'#fff'},
+  {k:'tc',n:'Toner cyan',g:'toner',cod:'006R01647',ref:10000,usd:147,c:'#7ef0ff',t:'#000'},
+  {k:'tm',n:'Toner magenta',g:'toner',cod:'006R01648',ref:10000,usd:147,c:'#ff7af0',t:'#000'},
+  {k:'ty',n:'Toner amarillo',g:'toner',cod:'006R01649',ref:10000,usd:147,c:'#fff35c',t:'#000'},
+  {k:'cn',n:'Cilindro negro',g:'cil',cod:'013R00674',ref:100000,usd:255,c:'#333',t:'#fff'},
+  {k:'cc',n:'Cilindro cyan',g:'cil',cod:'013R00674',ref:100000,usd:255,c:'#c4f7ff',t:'#000'},
+  {k:'cm',n:'Cilindro magenta',g:'cil',cod:'013R00674',ref:100000,usd:255,c:'#ffc8f8',t:'#000'},
+  {k:'cy',n:'Cilindro amarillo',g:'cil',cod:'013R00674',ref:100000,usd:255,c:'#fffab0',t:'#000'},
+  {k:'f1',n:'Fusor 1 · Fuser Belt Module',g:'fusor',cod:'126K34853',ref:150000,usd:1839,c:'#ffb45c',t:'#000'},
+  {k:'f2',n:'Fusor 2 · Fuser Components Kit',g:'fusor',cod:'008R13170',ref:150000,usd:603,c:'#ffd39c',t:'#000'},
+  {k:'dp',n:'Depósito de toner residual',g:'dep',cod:'',ref:100000,usd:0,c:'#e8e8e4',t:'#000'}
+];
+const X_PRECIO_FECHA='2026-10-27';
+let xTab='resumen',xCambiosItem='';
+const _xIt=k=>X_ITEMS.find(i=>i.k===k)||{n:k,ref:0,usd:0};
+const _xChip=k=>{const i=_xIt(k);return `<span style="display:inline-block;background:${i.c};color:${i.t};border-radius:5px;padding:2px 8px;font-size:11px;font-weight:700;white-space:nowrap">${i.n}</span>`;};
+const _xFch=f=>f?String(f).split('-').reverse().join('/'):'—';
+const _xMes=m=>{const[a,b]=String(m).split('-');return ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'][+b-1]+' '+a;};
+const _xU=(v,d)=>'u$s '+cotFmtDec(v||0,d==null?2:d);
+const _xLimpio=v=>String(v==null?'':v).replace(/[<>]/g,'').trim();
+function _x(){
+  if(!S.xerox||typeof S.xerox!=='object'||Array.isArray(S.xerox))S.xerox={};
+  const x=S.xerox;
+  ['lecturas','cambios'].forEach(k=>{if(!Array.isArray(x[k]))x[k]=[];});
+  if(!x.stock)x.stock={};if(!x.ref)x.ref={};
+  if(!Array.isArray(x.precios)||!x.precios.length){const p={};X_ITEMS.forEach(i=>p[i.k]=i.usd);x.precios=[{fecha:X_PRECIO_FECHA,p}];}
+  if(!x.serv)x.serv={fijo:200,click:0.015,base:20000};
+  if(!x.contadorInicial)x.contadorInicial=135640;
+  return x;
+}
+// Antes de cambiar algo se vuelve a leer lo guardado: si el operador y la oficina cargan a la vez, no se pisan
+async function _xMutar(fn){
+  try{const r=await ld('xerox');if(r&&r!==LD_FALLA&&typeof r==='object')S.xerox=r;}catch(e){}
+  fn(_x());await sk('xerox');render();
+}
+const _xRef=k=>+_x().ref[k]||_xIt(k).ref;
+// Precio vigente a una fecha (el de la lista más nueva anterior a esa fecha; si la fecha es más vieja que todo, el primero)
+function _xPrecio(k,fecha){const L=_x().precios.slice().sort((a,b)=>a.fecha.localeCompare(b.fecha));let p=L[0];L.forEach(e=>{if(!fecha||e.fecha<=fecha)p=e;});return +(p&&p.p[k])||0;}
+// Cambios de un insumo en orden de contador, con el rendimiento de cada uno (copias desde el cambio anterior)
+function _xCambios(k){
+  const L=_x().cambios.filter(c=>c.item===k).sort((a,b)=>a.contador-b.contador);
+  return L.map((c,i)=>Object.assign({},c,{rinde:i?c.contador-L[i-1].contador:null}));
+}
+function _xRinde(k){
+  const y=_xCambios(k).filter(c=>c.rinde>0&&!c.danado).map(c=>c.rinde);
+  if(!y.length)return {n:0,prom:0,ult:0};
+  const med=a=>Math.round(a.reduce((s,v)=>s+v,0)/a.length);
+  return {n:y.length,prom:med(y),ult:med(y.slice(-5))};
+}
+function _xContadorActual(){const x=_x();return Math.max(x.contadorInicial,...x.lecturas.map(l=>+l.contador||0),...x.cambios.map(c=>+c.contador||0));}
+function _xLecturas(){
+  const x=_x(),L=x.lecturas.slice().sort((a,b)=>a.mes.localeCompare(b.mes));
+  return L.map((l,i)=>Object.assign({},l,{hechas:l.contador-(i?L[i-1].contador:x.contadorInicial)}));
+}
+function _xVolMensual(n){const L=_xLecturas().slice(-(n||12)).filter(l=>l.hechas>0);return L.length?Math.round(L.reduce((s,l)=>s+l.hechas,0)/L.length):0;}
+// Control del abono/servicio de un mes: fijo + click × copias, en pesos al dólar de la factura
+function _xEsperadoServ(copias,dolar){const s=_x().serv;return dolar>0?(s.fijo+s.click*copias)*dolar:0;}
+function _xEstadoMes(l){
+  if(l.noFact)return {t:'No facturaron',c:'#a32d2d'};
+  if(!l.fac){const d=(Date.now()-new Date(l.mes+'-01T00:00:00'))/864e5;return d>62?{t:'Sin factura',c:'#a32d2d'}:{t:'Pendiente',c:'#a35b00'};}
+  const dif=(+l.copias||0)-l.hechas;
+  if(l.copias&&dif)return {t:(dif>0?'Facturaron '+cotFmt(dif)+' de más':'Facturaron '+cotFmt(-dif)+' de menos'),c:'#a32d2d'};
+  if(l.importe>0&&l.dolar>0){const e=_xEsperadoServ(+l.copias||l.hechas,l.dolar),p=(l.importe/e-1)*100;if(Math.abs(p)>1)return {t:'Importe '+(p>0?'+':'−')+cotFmtDec(Math.abs(p),1)+'%',c:'#a32d2d'};}
+  return {t:'OK',c:'#1a7f37'};
+}
+// Proyección del próximo cambio de cada insumo
+function _xProy(k){
+  const L=_xCambios(k),u=L[L.length-1];if(!u)return null;
+  const prom=_xRinde(k).ult||_xRef(k),quedan=u.contador+prom-_xContadorActual(),vol=_xVolMensual(6);
+  return {quedan,dias:vol>0?Math.round(quedan/(vol/30)):null,prom};
+}
+// Costo por pliego en u$s: insumos (referencia o real) + click
+function _xCostos(fecha){
+  const s=_x().serv;
+  const filas=X_ITEMS.filter(i=>i.g!=='dep').map(i=>{const usd=_xPrecio(i.k,fecha),ref=_xRef(i.k),real=_xRinde(i.k).prom||ref;return {i,usd,ref,real,cRef:usd/ref,cReal:usd/real};});
+  const suma=(c,ks)=>filas.filter(f=>!ks||ks.includes(f.i.k)).reduce((a,f)=>a+f[c],0);
+  const bn=['tn','cn','f2']; // igual que la planilla de costeo: el B&N usa toner y cilindro negro y solo el fusor 2
+  return {filas,color:{ref:suma('cRef'),real:suma('cReal')},bn:{ref:suma('cRef',bn),real:suma('cReal',bn)},serv:s};
+}
+// ---------------- Pantalla ----------------
+function rXerox(){
+  const fin=typeof puedeVerFinanzas!=='function'||puedeVerFinanzas(),x=_x();
+  const tabs=[['resumen','Stock y avisos'],['contador','Contador mensual'],['cambios','Cambios'],['control','Control de factura'],['costo','Precios y costo']].filter(t=>fin||!['control','costo'].includes(t[0]));
+  if(!tabs.some(t=>t[0]===xTab))xTab='resumen';
+  let h=`<div class="ph"><div><div class="pt">Xerox Versant</div><div class="ps">Contador: <b>${cotFmt(_xContadorActual())}</b> · promedio ${cotFmt(_xVolMensual(12))} por mes</div></div><div style="display:flex;gap:6px;flex-wrap:wrap">${fin?`<button onclick="Q('x-imp').click()" title="Cargar el historial que estaba en el Excel"><i class="ti ti-file-import"></i> Importar historial</button><input type="file" id="x-imp" accept=".json" style="display:none" onchange="xImportar(this)">`:''}<button class="bp" onclick="xCambioAbrir()"><i class="ti ti-refresh"></i> Registrar cambio</button></div></div>`;
+  h+=`<div class="tabs">${tabs.map(([k,l])=>`<button class="tab ${xTab===k?'on':''}" onclick="xTab='${k}';render()">${l}</button>`).join('')}</div>`;
+  if(!x.cambios.length&&!x.lecturas.length)h+=`<div class="card" style="padding:12px;border:1.5px solid #e0a030;background:#fff8ec;font-size:12px">Todavía no hay historial. Tocá <b>Importar historial</b> y elegí <b>historial_xerox_para_importar.json</b> (está en la carpeta <b>7 - DIGITAL XEROX</b>, junto a tu Excel).</div>`;
+  h+={resumen:_xResumen,contador:_xTabContador,cambios:_xTabCambios,control:_xTabControl,costo:_xTabCosto}[xTab](fin);
+  return h;
+}
+const _xTabla=(cab,filas,vacio)=>`<div class="card" style="padding:0;overflow-x:auto;margin-bottom:12px"><table><thead><tr>${cab.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${filas||`<tr><td colspan="${cab.length}"><div class="empty">${vacio||'Sin datos'}</div></td></tr>`}</tbody></table></div>`;
+function _xResumen(){
+  const x=_x();
+  const av=_xLecturas().filter(l=>['No facturaron','Sin factura'].includes(_xEstadoMes(l).t));
+  let h=av.length?`<div style="border:1.5px solid #e8a0a0;background:#fdf0f0;border-radius:10px;padding:9px 12px;margin-bottom:12px;font-size:12px"><b style="color:#a32d2d"><i class="ti ti-alert-triangle"></i> Meses sin facturar:</b> ${av.map(l=>_xMes(l.mes)+' ('+cotFmt(l.hechas)+' copias)').join(' · ')}</div>`:'';
+  const filas=X_ITEMS.map(i=>{
+    const p=_xProy(i.k),st=+x.stock[i.k]||0,dem=i.g==='fusor'||i.g==='dep';
+    let av='';
+    if(p){const cerca=p.quedan<p.prom*(i.g==='toner'?0.25:0.1);
+      av=p.quedan<=0?`<span style="color:#a32d2d;font-weight:700">Pasado del promedio (${cotFmt(-p.quedan)})</span>`:`<span style="${cerca?'color:#a35b00;font-weight:700':''}">≈ ${cotFmt(p.quedan)} copias${p.dias!=null?' · '+(p.dias<14?p.dias+' días':Math.round(p.dias/7)+' sem.'):''}</span>`;
+      if(cerca&&!st)av+=` <span style="color:#a32d2d;font-weight:700">· PEDIR</span>`;}
+    const u=_xCambios(i.k).pop();
+    return `<tr><td>${_xChip(i.k)}</td><td style="text-align:center;white-space:nowrap"><button onclick="xStock('${i.k}',-1)" style="padding:2px 9px">−</button> <b style="display:inline-block;min-width:26px;font-size:15px;color:${st?'#1a7f37':dem?'#999':'#a32d2d'}">${st}</b> <button onclick="xStock('${i.k}',1)" style="padding:2px 9px">+</button>${dem&&!st?'<div style="font-size:10px;color:#999">a pedido</div>':''}</td><td style="font-size:12px">${u?_xFch(u.fecha)+' · '+cotFmt(u.contador):'—'}</td><td style="font-size:12px">${av||'—'}</td></tr>`;}).join('');
+  return h+_xTabla(['Insumo','En stock','Último cambio','Próximo cambio estimado'],filas);
+}
+function xStock(k,d){_xMutar(x=>{x.stock[k]=Math.max(0,(+x.stock[k]||0)+d);});}
+function _xTabContador(fin){
+  const L=_xLecturas().reverse();
+  const filas=L.map(l=>{const e=_xEstadoMes(l),esp=l.dolar>0?_xEsperadoServ(+l.copias||l.hechas,l.dolar):0;
+    return `<tr class="rlink" onclick="xMesAbrir('${l.mes}')"><td><b>${_xMes(l.mes)}</b></td><td>${cotFmt(l.contador)}</td><td><b>${cotFmt(l.hechas)}</b></td><td style="font-size:12px">${l.fac?escHtml(l.fac)+' · '+_xFch(l.facFecha):'—'}</td><td>${l.copias?cotFmt(l.copias):'—'}</td>${fin?`<td style="font-size:12px">${esp?'$ '+cotFmt(esp):'—'}</td><td style="font-size:12px">${l.importe?'$ '+cotFmt(l.importe):'—'}</td>`:''}<td style="color:${e.c};font-weight:700;font-size:12px">${e.t}</td></tr>`;}).join('');
+  return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px"><span style="font-size:11px;color:#888">El 1° de cada mes anotá el contador del mes que terminó. Tocá un mes para cargar la factura.</span><button class="bp" onclick="xMesAbrir('')"><i class="ti ti-plus"></i> Cargar mes</button></div>`
+    +_xTabla(['Mes','Contador','Copias del mes','Factura','Facturadas'].concat(fin?['Debería ser $','Facturado $']:[],['Control']),filas);
+}
+const _xCampo=(l,id,val,tipo,extra)=>`<label style="display:block;font-size:11px;font-weight:700;color:#555;margin-bottom:8px">${l}<input id="${id}" type="${tipo||'text'}" value="${cotEsc(val==null?'':val)}" ${extra||''} style="display:block;width:100%;font-size:14px;padding:7px;margin-top:3px;font-weight:400"></label>`;
+const _xBotones=(guardar,borrar)=>`<div style="display:flex;gap:8px;margin-top:6px">${borrar?`<button onclick="${borrar}" style="color:#a32d2d;border-color:#e8a0a0"><i class="ti ti-trash"></i></button>`:''}<button onclick="tallerModalCerrar()" style="flex:1;padding:10px">Cancelar</button><button class="bp" onclick="${guardar}" style="flex:2;padding:10px">Guardar</button></div>`;
+function xMesAbrir(mes){
+  const l=_x().lecturas.find(e=>e.mes===mes)||{},fin=typeof puedeVerFinanzas!=='function'||puedeVerFinanzas();
+  const d=new Date();d.setDate(0);const def=mes||d.toLocaleDateString('sv-SE').slice(0,7);
+  _tallerModal(`<div style="font-size:17px;font-weight:800;margin-bottom:10px">Contador ${mes?_xMes(mes):'del mes'}</div>
+    ${_xCampo('Mes','xm-mes',def,'month',mes?'disabled':'')}${_xCampo('Contador de la máquina al cierre','xm-cont',l.contador||'','text','inputmode="numeric"')}
+    ${fin?`<div style="font-size:12px;font-weight:800;color:#185fa5;margin:6px 0">Factura del servicio (cuando llegue)</div>${_xCampo('N° de factura','xm-fac',l.fac)}${_xCampo('Fecha de la factura','xm-ffac',l.facFecha,'date')}${_xCampo('Copias facturadas','xm-cop',l.copias,'text','inputmode="numeric"')}${_xCampo('Importe facturado $ sin IVA','xm-imp',l.importe,'text','inputmode="decimal"')}${_xCampo('Dólar BNA venta del día de la factura','xm-dol',l.dolar||(l.fac?'':cotFmtDec(+cotCfg().dolarNominal||0,2)),'text','inputmode="decimal"')}
+    <label style="font-size:12px;display:flex;gap:6px;align-items:center;margin-bottom:8px"><input type="checkbox" id="xm-nof" ${l.noFact?'checked':''} style="width:auto"> No facturaron este mes</label>`:''}
+    ${_xBotones(`xMesGuardar('${mes}')`,mes&&fin?`xMesBorrar('${mes}')`:'')}`);
+}
+function xMesGuardar(mesEd){
+  const mes=mesEd||Q('xm-mes').value,cont=Math.round(cotNumDec(Q('xm-cont').value));
+  if(!mes||!(cont>0)){alert('Poné el mes y el contador.');return;}
+  const ant=_xLecturas().filter(l=>l.mes<mes).pop();
+  if(ant&&cont<ant.contador){alert('El contador no puede ser menor al de '+_xMes(ant.mes)+' ('+cotFmt(ant.contador)+').');return;}
+  if(!mesEd&&_x().lecturas.some(l=>l.mes===mes)&&!confirm(_xMes(mes)+' ya está cargado. ¿Reemplazarlo?'))return;
+  const v=id=>Q(id)?_xLimpio(Q(id).value):null,nof=Q('xm-nof')?Q('xm-nof').checked:null,fac=v('xm-fac'),ff=v('xm-ffac'),cop=v('xm-cop'),imp=v('xm-imp'),dol=v('xm-dol');
+  tallerModalCerrar();
+  _xMutar(x=>{let l=x.lecturas.find(e=>e.mes===mes);if(!l){l={id:'l'+Date.now(),mes};x.lecturas.push(l);}
+    l.contador=cont;
+    if(fac!==null){l.fac=fac;l.facFecha=ff;l.copias=Math.round(cotNumDec(cop));l.importe=cotNumDec(imp);l.dolar=(fac||l.importe)?cotNumDec(dol):0;l.noFact=nof&&!fac;}});
+}
+function xMesBorrar(mes){if(!confirm('¿Borrar el contador de '+_xMes(mes)+'?'))return;tallerModalCerrar();_xMutar(x=>{x.lecturas=x.lecturas.filter(l=>l.mes!==mes);});}
+function _xTabCambios(fin){
+  let h=_xTabla(['Insumo','Rinde de referencia','Rinde real promedio','Últimos 5','Cambios'],X_ITEMS.map(i=>{const r=_xRinde(i.k),ref=_xRef(i.k),p=r.prom?(r.prom/ref-1)*100:0;
+    return `<tr class="rlink" onclick="xCambiosItem=xCambiosItem==='${i.k}'?'':'${i.k}';render()" style="${xCambiosItem===i.k?'background:#eef4fb':''}"><td>${_xChip(i.k)}</td><td>${cotFmt(ref)}</td><td><b>${r.prom?cotFmt(r.prom):'—'}</b>${r.prom?` <span style="font-size:10px;color:${p<0?'#a32d2d':'#1a7f37'}">${p>0?'+':''}${cotFmtDec(p,0)}%</span>`:''}</td><td>${r.ult?cotFmt(r.ult):'—'}</td><td style="color:#888">${_xCambios(i.k).length}</td></tr>`;}).join(''));
+  const L=(xCambiosItem?_xCambios(xCambiosItem):[].concat(...X_ITEMS.map(i=>_xCambios(i.k)))).sort((a,b)=>b.contador-a.contador).slice(0,xCambiosItem?200:40);
+  h+=`<div style="font-size:12px;font-weight:700;margin:4px 0 6px">${xCambiosItem?'Historial de '+_xIt(xCambiosItem).n:'Últimos cambios'} <span style="font-weight:400;color:#888;font-size:11px">· tocá un insumo de arriba para ver solo su historial</span></div>`;
+  h+=_xTabla(['Fecha','Insumo','Contador','Rindió','Nota',''],L.map(c=>`<tr><td>${_xFch(c.fecha)}</td><td>${_xChip(c.item)}</td><td>${cotFmt(c.contador)}</td><td>${c.rinde!=null?'<b>'+cotFmt(c.rinde)+'</b>':'—'}${c.danado?' <span class="badge br">daño</span>':''}</td><td style="font-size:11px;color:#666">${escHtml(c.nota||'')}${c.por?' <span style="color:#999">· '+escHtml(c.por)+'</span>':''}</td><td style="text-align:right">${fin?`<button onclick="xCambioBorrar('${c.id}')" style="color:#a32d2d;border:none;background:none"><i class="ti ti-trash"></i></button>`:''}</td></tr>`).join(''),'Sin cambios cargados');
+  return h;
+}
+function xCambioAbrir(){
+  _tallerModal(`<div style="font-size:17px;font-weight:800;margin-bottom:4px">Registrar cambio · Xerox</div><div style="font-size:12px;color:#888;margin-bottom:10px">Marcá lo que cambiaste (podés marcar varios) y anotá el contador.</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:10px">${X_ITEMS.map(i=>`<label style="display:flex;gap:6px;align-items:center;background:${i.c};color:${i.t};border-radius:8px;padding:9px;font-size:12px;font-weight:700;cursor:pointer"><input type="checkbox" class="xc-it" value="${i.k}" style="width:auto"> ${i.n}</label>`).join('')}</div>
+    ${_xCampo('Contador de la máquina','xc-cont','','text','inputmode="numeric" placeholder="anterior: '+cotFmt(_xContadorActual())+'"')}
+    ${_xCampo('Fecha','xc-fecha',_hoyLocal(),'date')}${_xCampo('Nota (opcional)','xc-nota','')}
+    <label style="font-size:12px;display:flex;gap:6px;align-items:center;margin-bottom:8px"><input type="checkbox" id="xc-dan" style="width:auto"> Se cambió por daño o falla (no cuenta para el promedio)</label>
+    ${_xBotones('xCambioGuardar()')}`);
+}
+function xCambioGuardar(){
+  const its=[...document.querySelectorAll('.xc-it:checked')].map(e=>e.value),cont=Math.round(cotNumDec(Q('xc-cont').value));
+  if(!its.length){alert('Marcá qué cambiaste.');return;}
+  if(!(cont>0)){alert('Anotá el contador de la máquina.');return;}
+  const atras=its.find(k=>{const u=_xCambios(k).pop();return u&&cont<=u.contador;});
+  if(atras&&!confirm('El contador ('+cotFmt(cont)+') no es mayor al del último cambio de '+_xIt(atras).n+'. ¿Guardar igual?'))return;
+  if(cont>_xContadorActual()+100000&&!confirm('El contador '+cotFmt(cont)+' está muy lejos del anterior ('+cotFmt(_xContadorActual())+'). ¿Está bien escrito?'))return;
+  const fecha=Q('xc-fecha').value||_hoyLocal(),nota=_xLimpio(Q('xc-nota').value).slice(0,200),dan=Q('xc-dan').checked,por=_quienSoy();
+  tallerModalCerrar();
+  _xMutar(x=>{its.forEach((k,n)=>{const desc=(+x.stock[k]||0)>0;if(desc)x.stock[k]--;x.cambios.push({id:'c'+Date.now()+'-'+n,item:k,fecha,contador:cont,nota,danado:dan||undefined,por,desc:desc||undefined});});});
+  if(typeof toast==='function')toast('Cambio registrado');
+}
+function xCambioBorrar(id){if(!confirm('¿Borrar este cambio?'))return;_xMutar(x=>{const c=x.cambios.find(e=>e.id===id);if(!c)return;if(c.desc)x.stock[c.item]=(+x.stock[c.item]||0)+1;x.cambios=x.cambios.filter(e=>e.id!==id);});}
+// ---- Lista para controlar la factura de NovaPrint: u$s y pesos (sin IVA) al dólar BNA venta ----
+let xFacFecha='',xFacDolar=0;
+function _xDolarDe(fecha){const h=(S.cotConfig&&S.cotConfig.dolarHist)||{};return +h[fecha]||(fecha===_hoyLocal()?+cotCfg().dolarNominal||0:0);}
+function _xTabControl(){
+  const fecha=xFacFecha||_hoyLocal(),guardado=_xDolarDe(fecha),dol=xFacDolar||guardado||+cotCfg().dolarNominal||0;
+  const nota=xFacDolar?'escrito a mano':guardado?'el guardado de ese día':'no tengo guardado el de ese día: es el de hoy, escribí el de la factura';
+  const cab=`<div class="card" style="padding:12px;margin-bottom:12px;display:flex;gap:16px;flex-wrap:wrap;align-items:center;font-size:12px"><label>Fecha de la factura <input type="date" value="${fecha}" onchange="xFacFecha=this.value;xFacDolar=0;render()" style="padding:5px;margin-left:4px"></label><label>Dólar BNA venta $ <input value="${cotFmtDec(dol,2)}" inputmode="decimal" onchange="xFacDolar=cotNumDec(this.value);render()" style="width:90px;padding:5px;margin-left:4px;text-align:right;font-weight:700"></label><span style="color:${!xFacDolar&&!guardado?'#a35b00':'#888'}">${nota}</span></div>`;
+  return cab+_xTabla(['Insumo','Código','Precio u$s','En pesos sin IVA'],X_ITEMS.filter(i=>i.g!=='dep').map(i=>{const usd=_xPrecio(i.k,fecha);return `<tr><td>${_xChip(i.k)}</td><td style="font-size:11px;color:#666">${i.cod}</td><td>${_xU(usd)}</td><td style="font-size:15px;font-weight:800">$ ${cotFmtDec(usd*dol,2)}</td></tr>`;}).join(''))
+    +`<div style="font-size:11px;color:#888">Precio por unidad. Los precios en u$s se cambian en la pestaña "Precios y costo".</div>`;
+}
+// ---- Precios en u$s y costo por pliego ----
+function _xTabCosto(){
+  const x=_x(),C=_xCostos(),dol=+cotCfg().dolarNominal||0,s=C.serv;
+  const inp=(val,on,w)=>`<input value="${cotEsc(val)}" onchange="${on}" inputmode="decimal" style="width:${w||80}px;padding:4px 6px;text-align:right;font-size:12px">`;
+  const ult=x.precios.slice().sort((a,b)=>a.fecha.localeCompare(b.fecha)).pop();
+  let h=`<div style="font-size:11px;color:#888;margin-bottom:6px">Lista vigente desde el <b>${_xFch(ult.fecha)}</b> · u$s sin IVA. Si cambiás un precio, queda una lista nueva con fecha de hoy y las facturas con fecha anterior se siguen controlando con la vieja.</div>`;
+  h+=_xTabla(['Insumo','Código','Precio u$s','Rinde referencia','Rinde real','u$s por pliego (ref.)','u$s por pliego (real)'],
+    C.filas.map(f=>`<tr><td>${_xChip(f.i.k)}</td><td style="font-size:11px;color:#666">${f.i.cod}</td><td>${inp(cotFmtDec(f.usd,2),`xPrecioEd('${f.i.k}',this.value)`)}</td><td>${inp(cotFmt(f.ref),`xRefEd('${f.i.k}',this.value)`,90)}</td><td>${cotFmt(f.real)}</td><td>${cotFmtDec(f.cRef,4)}</td><td><b>${cotFmtDec(f.cReal,4)}</b></td></tr>`).join('')
+    +`<tr style="background:#eef4fb;font-weight:800"><td colspan="5">Total insumos color</td><td>${cotFmtDec(C.color.ref,4)}</td><td>${cotFmtDec(C.color.real,4)}</td></tr><tr style="background:#f5f5f3;font-weight:700"><td colspan="5">Total insumos blanco y negro (toner negro + cilindro negro + fusor 2)</td><td>${cotFmtDec(C.bn.ref,4)}</td><td>${cotFmtDec(C.bn.real,4)}</td></tr>`);
+  h+=`<div class="card" style="padding:12px;margin-bottom:12px;display:flex;gap:18px;flex-wrap:wrap;font-size:12px;align-items:center"><b><i class="ti ti-tool"></i> Servicio técnico</b><span>Fijo mensual u$s ${inp(cotFmtDec(s.fijo,2),`xServEd('fijo',this.value)`,70)}</span><span>Por pliego impreso u$s ${inp(cotFmtDec(s.click,4),`xServEd('click',this.value)`,70)}</span><span>Volumen base para costear ${inp(cotFmt(s.base),`xServEd('base',this.value)`,80)} pliegos/mes</span></div>`;
+  const prom=_xVolMensual(12),vols=[...new Set([10000,20000,30000,50000,s.base,prom].filter(v=>v>0))].sort((a,b)=>a-b);
+  const fila=(v,n,ins,color)=>{const serv=s.fijo+s.click*v,tot=ins*v+serv,pp=tot/v,base=v===s.base;
+    return `<tr style="${base?'background:#fff7c2;font-weight:700':''}"><td>${cotFmt(v)}${v===prom?' <span style="font-size:10px;color:#185fa5">tu promedio 12 meses</span>':''}${base?' <span style="font-size:10px;color:#a35b00">base</span>':''}</td><td>${color}</td><td>${_xU(ins*v,0)}</td><td>${_xU(serv,0)}</td><td>${_xU(tot,0)}</td><td><b>${_xU(pp,4)}</b></td><td>$ ${cotFmtDec(pp*dol,2)}</td></tr>`;};
+  const bloque=(tit,k)=>`<div style="font-size:12px;font-weight:800;margin:6px 0">${tit}</div>`+_xTabla(['Pliegos por mes','','Insumos','Servicio','Total','Costo por pliego','En pesos hoy'],vols.map(v=>fila(v,'',C.color[k],'Color')+fila(v,'',C.bn[k],'B&N')).join(''));
+  h+=bloque('Costo total por pliego A3 · con tu rendimiento de referencia','ref')+bloque('Costo total por pliego A3 · con el rendimiento real de la máquina','real');
+  const cot=(S.cotImpresion||[]).filter(i=>i&&i.maquina==='Xerox'&&i.activo!==false&&+i.primerMillar>0);
+  if(cot.length)h+=`<div class="card" style="padding:12px;font-size:12px"><b>Tu costo para cotizar (Tablas de costos → Impresión, u$s por pliego):</b> ${cot.map(i=>escHtml(i.descripcion||i.codigo)+' = <b>'+cotFmtDec(+i.primerMillar,4)+'</b>').join(' · ')}<div style="font-size:11px;color:#888;margin-top:4px">Ese número lo definís vos (con operador y amortización). Esta pantalla es solo de referencia y no lo cambia.</div></div>`;
+  return h;
+}
+function xPrecioEd(k,v){const n=cotNumDec(v);if(!(n>=0))return;_xMutar(x=>{const hoy=_hoyLocal(),L=x.precios.slice().sort((a,b)=>a.fecha.localeCompare(b.fecha));let e=x.precios.find(p=>p.fecha===hoy);if(!e){e={fecha:hoy,p:Object.assign({},L[L.length-1].p)};x.precios.push(e);}e.p[k]=n;});}
+function xRefEd(k,v){const n=Math.round(cotNumDec(v));if(n>0)_xMutar(x=>{x.ref[k]=n;});}
+function xServEd(c,v){const n=cotNumDec(v);if(n>=0)_xMutar(x=>{x.serv[c]=c==='base'?Math.round(n):n;});}
+function xImportar(input){
+  const f=input.files&&input.files[0];if(!f)return;const r=new FileReader();
+  r.onload=()=>{let d;try{d=JSON.parse(r.result);}catch(e){alert('El archivo no se pudo leer.');return;}
+    if(!d||d.tipo!=='xerox-historial'){alert('Ese archivo no es el historial de la Xerox (historial_xerox_para_importar.json).');return;}
+    _xMutar(x=>{let nl=0,nc=0;
+      if(d.contadorInicial)x.contadorInicial=+d.contadorInicial;
+      (d.lecturas||[]).forEach(l=>{if(!x.lecturas.some(e=>e.mes===l.mes)){x.lecturas.push(l);nl++;}});
+      (d.cambios||[]).forEach(c=>{if(!x.cambios.some(e=>e.id===c.id)){x.cambios.push(c);nc++;}});
+      setTimeout(()=>alert('Historial cargado: '+nl+' meses de contador y '+nc+' cambios.'),300);});
+  };
+  r.readAsText(f);input.value='';
+}
+
 // ==================== MÓDULO STOCK DE INSUMOS ====================
 // Tintas, líquidos y repuestos del taller. Flujo: compras (entradas) → salidas del jefe de taller
 // → recuento semanal → pedido de reposición del viernes. Fichas por insumo con Debe/Haber/Saldo valorizado.
@@ -2480,7 +2746,8 @@ function rInsumos(){
 let cotW=null, cotVista='editor';
 const COT_PROCESOS_SUGERIDOS=[
   {match:/packag/i,procesos:[{cod:5,auto:'pliegos'},{cod:4,auto:'unidades'}],nota:'Packaging → se agregaron Troquelado y Pegado'},
-  {match:/follet/i,procesos:[{cod:2,auto:'unidades'}],nota:'Folletería → se agregó Doblado (x mill. de unidades)'},
+  // Doblado SOLO si el folleto se pliega (díptico, tríptico, plegado…): un folleto A4 suelto va solo con corte
+  {match:/follet/i,si:/d[ií]ptico|tr[ií]ptico|cuadr[ií]ptico|pol[ií]ptico|plegad|plegable|doblad|doblez|cuerpos|acorde[oó]n|hendid|trazad/i,procesos:[{cod:2,auto:'unidades'}],nota:'Folleto plegado → se agregó Doblado (x mill. de unidades)'},
   // Bolsas: lista estándar completa, en el orden del trabajo (tabla + manuales). Valores de referencia, se ajustan en cada costeo.
   {match:/bolsa/i,procesos:[],nota:'Bolsas → se cargaron los procesos estándar (revisá los valores de referencia)',lista:[
     {t:'o',cod:6,auto:'pliegos'},                                   // Sacabocado
@@ -2501,6 +2768,7 @@ function _cotAplicarSugeridos(w){
   if(!Array.isArray(w.otros))w.otros=[];if(!Array.isArray(w.manuales))w.manuales=[];
   COT_PROCESOS_SUGERIDOS.forEach(s=>{
     if(!s.match.test(w.tipoTrabajo))return;
+    if(s.si&&!s.si.test((w.nombre||'')+' '+(w.descripcion||'')))return;
     if(s.lista){
       // Solo si no se tocó: lo único cargado son los procesos que trae un costeo nuevo (corte, cajas, flete) sin montos a mano
       const soloDef=w.otros.every(o=>[1,17,9].includes(o.cod)&&!o.ovMonto&&!o.ov);
@@ -2619,7 +2887,7 @@ function _escActiva(x){return !!(x&&x.esc&&Object.values(x.esc).some(v=>+v>0));}
 function _escCants(){const w=cotW||{};return [...new Set([+w.cantidad||0].concat((w.variantes||[]).map(v=>+v.cantidad||0)).filter(q=>q>0))].sort((a,b)=>a-b);}
 function _escRowHTML(kind,k,i,x,modo,cols){
   if(!x||!(x._escOpen||_escActiva(x)))return '';
-  const u={pliegos:'$ x millar',unidades:'$ x millar',peso:'$ x caja'}[modo]||'$ total';
+  const u={pliegos:'$ x millar',unidades:'$ x millar',peso:'$ x caja',pu:'$ x unidad'}[modo]||'$ total';
   const cs=_escCants();
   return `<tr style="background:#f7f2fb"><td colspan="${cols}" style="padding:6px 10px 8px">
     <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">
@@ -2632,7 +2900,7 @@ function _escRowHTML(kind,k,i,x,modo,cols){
 }
 function cotEscEd(kind,k,i,q,val){
   if(!cotW)return;
-  const x=kind==='o'?(cotW.otros||[])[i]:(((cotW.piezas||[])[k]||{}).procesos||[])[i];if(!x)return;
+  const x=kind==='o'?(cotW.otros||[])[i]:kind==='m'?(cotW.manuales||[])[i]:(((cotW.piezas||[])[k]||{}).procesos||[])[i];if(!x)return;
   if(q==='open'){x._escOpen=true;x.ovMonto=false;if(!x.esc)x.esc={};}
   else if(q==='off'){delete x.esc;delete x._escOpen;}
   else{if(!x.esc)x.esc={};const n=cotNum(val);if(n>0)x.esc[q]=n;else delete x.esc[q];x.ovMonto=false;}
@@ -2677,7 +2945,7 @@ function cotCalc(w,cantOverride){
     const pPapelCosto=pliegosPapel/1000*pCXM;
     const millares1=pliegosNetos1/1000;      // millares de UNA entrada
     const millares=millares1*E;              // millares totales de la pieza
-    const imp=(S.cotImpresion||[]).find(x=>x.codigo===p.impCod);
+    const imp=p.sinImp?null:(S.cotImpresion||[]).find(x=>x.codigo===p.impCod); // sin impresión: papel en blanco, no se cobra impresión ni chapas
     const esDigital=!!(imp&&imp.codigo!==0&&(imp.digital||imp.maquina==='Xerox'));
     // Pliego largo (~65) en digital = ×2 pasadas
     const impLargo=(esDigital&&papel&&Math.max(papel.ancho||0,papel.alto||0)>50)?2:1;
@@ -2693,7 +2961,7 @@ function cotCalc(w,cantOverride){
     const impDesc=Math.min(100,Math.max(-200,p.impDescPct||0)); // negativo = recargo (ej. -10 = +10% por mucha carga de tinta)
     const pImpCosto=pImpBase*(1-impDesc/100);
     const chapa=(S.cotChapas||[]).find(x=>x.codigo===p.chapasCod);
-    const pChapasCosto=(chapa?chapa.costo:0)*(p.chapasCant||0)*E;
+    const pChapasCosto=p.sinImp?0:(chapa?chapa.costo:0)*(p.chapasCant||0)*E;
     // Regla de imposición: "media chapa" (trabajo y retiración, ej. 4/4 con 4 chapas) sólo se puede con poses PARES (2,4,6...).
     // Con poses impares (1,3,...) no se puede dar vuelta el pliego con las mismas planchas → van las chapas completas (8) o cambiar de máquina.
     const _mCol=imp?String(imp.descripcion||'').match(/(\d+)\s*\/\s*(\d+)/):null;
@@ -4103,6 +4371,13 @@ function _manCantCalc(m,cant,ctx){
 function _manCtx(r){return r?{millares:r.millares,pesoKg:r.pesoKg,kgCaja:Math.max(1,+((r.cfg||cotCfg()).kgPorCaja)||20)}:null;}
 function _manMonto(m,cant,base,ctx){
   if(!m)return 0;
+  // Escala del proveedor (precio distinto por cantidad): $ x unidad, $ x millar / caja, o $ total según el modo
+  const ep=_escPrecio(m.esc,+cant||0);
+  if(ep!=null){
+    if(m.modo==='pu')return ep*(+cant||0);
+    if(['pliegos','unidades','peso'].includes(m.modo))return ctx?ep*_manCantCalc(m,cant,ctx):ep;
+    return ep;
+  }
   if(m.modo==='pu')return (+m.pu||0)*(+cant||0);
   if(['pliegos','unidades','peso'].includes(m.modo))return ctx?(+m.pu||0)*_manCantCalc(m,cant,ctx):(+m.monto||0);
   if(m.modo==='unidad'&&(+base)>0)return (+m.monto||0)*((+cant||0)/(+base));
@@ -4719,6 +4994,11 @@ function cotPagCalc(pg){
         const ps=(W>0&&H>0)?posesDe(fw,fh,'tapa'):0;
         const post=ps>=2?2*Math.floor(ps/2):Math.max(1,ps);
         o.secciones.push({rol:'tapa',nombre:'Láminas tapa dura',info:`tapa + contratapa (2 diseños) · ${W||'?'}×${H||'?'} + vuelta ${vuelta} → ${fw}×${fh} cm${ps?' · entran '+ps+(ps%2?' (se usan '+post+')':''):''} · Ilus 170 + laminado`,pw:fw,ph:fh,poses:ps,col:colT,ch:chXpl(colT),secc:[{ent:1,post}],cantMult:2,dura:true,dis:2});
+      }else if(pg.tapaTipo==='solotapa'||pg.tapaTipo==='solocontra'){
+        // Block / cuaderno con UNA sola pieza (solo tapa, o solo contratapa —ej. cartón o papel en blanco atrás—): 1 por unidad
+        const ps=(W>0&&H>0)?posesDe(W,H,'tapa'):0;
+        const nom=pg.tapaTipo==='solotapa'?'Tapa':'Contratapa';
+        o.secciones.push({rol:'tapa',nombre:nom,info:`1 pieza por unidad · ${W||'?'}×${H||'?'} cm${ps?' · entran '+ps:''}`,pw:W,ph:H,poses:ps,col:colT,ch:chXpl(colT),secc:[{ent:1,post:Math.max(1,ps)}],cantMult:1,dis:1});
       }else{
         // Tapa blanda: tapa + contratapa = 2 piezas y 2 diseños por cuaderno, en el mismo material y la misma plancha (mitad y mitad)
         const ps=(W>0&&H>0)?posesDe(W,H,'tapa'):0;
@@ -4856,6 +5136,9 @@ function _cotPagAplicar1(){
     }
     // Sin papel todavía: revista → tapa en SM52 (tira y retira), interior en SM74
     if(!p.maquina)p.maquina=(r.modo==='revista'&&rol==='tapa')?'SM52':'SM74';
+    // Colores 0/0 = papel en blanco (ej. contratapa de un block): queda "Sin impresión"
+    if(/^0\/0$/.test(String(col||'').replace(/\s/g,''))){p.sinImp=true;}
+    if(p.sinImp){p.impCod=0;p.chapasCod=0;p.chapasCant=0;p._pagCol=col;p._pagCh=0;return;} // sin impresión: no se le vuelve a cargar impresión ni chapas
     const impAct=(S.cotImpresion||[]).find(x=>x.codigo===p.impCod);
     const impOtraMaq=!!(impAct&&impAct.maquina&&impAct.maquina!==p.maquina);
     const rematch=p._impManual
@@ -5003,7 +5286,7 @@ function cotPaginadoHTML(w){
       const tt=pg.tapaTipo||'blanda';
       const rc=cotPagCalc(pg);const intSc=rc.secciones.find(s=>s.rol==='int');
       h+=`<div>${lab('Medida cerrada (cm)')}${inp('cuadW',pg.cuadW,'15','46px')} × ${inp('cuadH',pg.cuadH,'21','46px')}</div>
-      <div>${lab('Tapa')}${selc('tapaTipo',tt,[['blanda','Blanda (tapa + contratapa)'],['dura','Dura (láminas Ilus 170 + laminado)'],['sin','Sin tapa']])}</div>
+      <div>${lab('Tapa')}${selc('tapaTipo',tt,[['blanda','Blanda (tapa + contratapa)'],['solotapa','Solo tapa (1 pieza)'],['solocontra','Solo contratapa (1 pieza)'],['dura','Dura (láminas Ilus 170 + laminado)'],['sin','Sin tapa']])}</div>
       ${tt!=='sin'?`<div>${lab('Colores tapa')}${inp('tapaColores',pg.tapaColores||'4/0','4/0','54px')}</div>`:''}
       ${tt==='dura'?`<div>${lab('Vuelta (cm)')}${inp('vuelta',pg.vuelta,'2','46px')}</div>`:''}
       <div>${lab('Hojas interior')}${inp('intHojas',pg.intHojas,'80')} <span style="font-size:11px;color:#888">${+pg.intHojas>0?'= '+(+pg.intHojas*2)+' pág':''}</span></div>
@@ -5492,8 +5775,8 @@ function rCotizador(){
     <td style="padding:6px"><input value="${escHtml(m.proveedor||'')}" onchange="cotManEd(${i},'proveedor',this.value)" placeholder="A definir" title="Proveedor sugerido (opcional)" style="width:100%;font-size:11px;padding:4px 6px;border:1px solid rgba(0,0,0,.15);border-radius:6px"></td>
     <td style="padding:6px">${_selModo(`cotManEd(${i},'modo',this.value)`,modo,false)}</td>
     <td style="padding:6px;text-align:right"><span style="font-size:10px;color:#888">${conPU?`${cLbl}<br><span style="font-size:9px;color:#1a7f37;font-weight:700">= $ ${cotFmt(md.costo||0)}</span>`:`monto $${modo==='unidad'?'<br><span style="font-size:9px">(a la cant. base)</span>':''}`}</span></td>
-    <td style="padding:6px;text-align:right">${conPU?ninp(m.pu,`cotManEd(${i},'pu',this.value)`,'98px').replace('<input ',`<input title="${uLbl}" placeholder="${uLbl}" `):ninp(m.monto,`cotManEd(${i},'monto',this.value)`,'98px')}</td>
-    <td style="text-align:center"><button onclick="cotManDel(${i})" style="border:none;background:none;color:#a32d2d;cursor:pointer"><i class="ti ti-trash"></i></button></td></tr>`;
+    <td style="padding:6px;text-align:right">${_escActiva(m)?`<span title="Sale de la escala del proveedor (abajo)" style="font-size:12px;font-weight:700;color:#7b3fa0">$ ${cotFmt(md.costo||0)}</span>`:conPU?ninp(m.pu,`cotManEd(${i},'pu',this.value)`,'98px').replace('<input ',`<input title="${uLbl}" placeholder="${uLbl}" `):ninp(m.monto,`cotManEd(${i},'monto',this.value)`,'98px')}</td>
+    <td style="text-align:right;white-space:nowrap;padding:0;overflow:visible"><button onclick="cotManDel(${i})" title="Eliminar esta línea" style="border:none;background:none;color:#a32d2d;cursor:pointer;padding:2px 3px;min-width:0;width:auto;margin:0"><i class="ti ti-trash"></i></button><button onclick="cotEscEd('m',0,${i},'open')" title="Escala del proveedor: un precio distinto para cada cantidad (1.000, 2.000, 3.000…)" style="border:none;background:none;color:${_escActiva(m)?'#7b3fa0':'#bbb'};cursor:pointer;padding:2px 3px;min-width:0;width:auto;margin:0"><i class="ti ti-stairs"></i></button></td></tr>${_escRowHTML('m',0,i,m,modo,7)}`;
    }
   });
   h+=`</table>
@@ -5572,7 +5855,7 @@ function _urgBarra(){
 function render(){
   if(esUsuarioTaller()&&curPg!=='taller'&&curPg!=='mov')curPg=rolUsuario()==='deposito'?'mov':'taller'; // el usuario del taller solo ve su pantalla (y Movimientos)
   document.body.classList.toggle('modo-taller',esUsuarioTaller());
-  const fns={rec:rRec,taller:rTaller,mov:rMov,reparto:rReparto,dash:rDash,cli:rCli,prov:rProv,cot:rCot,ot:rOT,seg:rSeg,papel:rPapel,plan:rPlan,entregas:rEntregasView,ficha:rFicha,rem:rRem,gas:rGas,analot:rAnalOT,tiempos:rTiempos,capacidad:rCapacidad,balmes:rBalMes,balaño:rBalAño,costos:rCostos,cotizador:rCotizador,insumos:rInsumos};
+  const fns={rec:rRec,taller:rTaller,mov:rMov,reparto:rReparto,dash:rDash,cli:rCli,prov:rProv,cot:rCot,ot:rOT,seg:rSeg,papel:rPapel,plan:rPlan,entregas:rEntregasView,ficha:rFicha,rem:rRem,gas:rGas,analot:rAnalOT,tiempos:rTiempos,capacidad:rCapacidad,balmes:rBalMes,balaño:rBalAño,costos:rCostos,cotizador:rCotizador,insumos:rInsumos,xerox:rXerox};
   const pg=Q('pg');
   // Guardar la posición de scroll de la página que estábamos viendo (para no saltar arriba al re-renderizar)
   if(pg&&_lastRenderPg!==null)_scrollPorPg[_lastRenderPg]=pg.scrollTop;
@@ -5598,7 +5881,7 @@ function searchProv(v){bProv=v;pProv=1;updateProvTable();}
 function updateCliTable(){
   const f=bCli.trim().toLowerCase();
   const sorted=alfa(S.clientes);
-  const rows=f?sorted.filter(c=>c.nombre.toLowerCase().includes(f)||(c.fantasia||'').toLowerCase().includes(f)||(c.cuit||'').includes(f)||(c.email||'').toLowerCase().includes(f)||(c.loc||'').toLowerCase().includes(f)):sorted;
+  const rows=f?sorted.filter(c=>busca(f,_textos(c))):sorted;
   const tot=rows.length,pgs=Math.ceil(tot/PER)||1;
   if(pCli>pgs)pCli=1;
   const sl=rows.slice((pCli-1)*PER,pCli*PER);
@@ -5616,7 +5899,7 @@ function updateCliTable(){
 function updateProvTable(){
   const f=bProv.trim().toLowerCase();
   const sorted=alfa(S.proveedores);
-  const rows=f?sorted.filter(p=>p.nombre.toLowerCase().includes(f)||(p.fantasia||'').toLowerCase().includes(f)||(p.cuit||'').includes(f)||(p.loc||'').toLowerCase().includes(f)):sorted;
+  const rows=f?sorted.filter(p=>busca(f,_textos(p))):sorted;
   const tot=rows.length,pgs=Math.ceil(tot/PER)||1;
   if(pProv>pgs)pProv=1;
   const sl=rows.slice((pProv-1)*PER,pProv*PER);
@@ -5797,6 +6080,15 @@ function dashVisualHTML(){
   h+=tile(DASH_COL.violeta,'clipboard-check','OT por aprobar',sinAprobar.length,'esperan recursos / aprobación',"nav('ot')");
   h+=tile(ppPend.length?'#2b7f9e':DASH_COL.gris,'palette','Pendiente pre-prensa',ppPend.length,'diseño / chapas sin terminar',"planMaq='Pre-prensa';nav('plan')");
   h+=tile(sinPapel.length?'#a35b00':DASH_COL.gris,'file-alert','OT sin papel asignado',sinPapel.length,'aprobadas, papel sin pedir ni en stock',"window._papelModo='pedidos';window._papelTab='pedir';nav('papel')");
+  { // Dólar BNA venta con el que se está cotizando: variación contra el día anterior y contra hace una semana
+    const hoy=_hoyLocal(),sem7=new Date();sem7.setDate(sem7.getDate()-6);
+    const vd=_dolarVar(hoy),vs=_dolarVar(sem7.toLocaleDateString('sv-SE'));
+    const txt=v=>v.dif===0?'sin cambios':`${v.dif>0?'▲':'▼'} $ ${cotFmtDec(Math.abs(v.dif),2)} (${v.dif>0?'+':'−'}${cotFmtDec(Math.abs(v.pct),1)}%)`;
+    const dm=f=>f.slice(8,10)+'/'+f.slice(5,7);
+    const fuerte=(vd&&Math.abs(vd.pct)>=2)||(vs&&Math.abs(vs.pct)>=3); // variación importante → rojo
+    const sub=(vd?`${txt(vd)} vs ${dm(vd.fecha)}`:'dólar con el que cotizás')+(vs&&vd&&vs.fecha!==vd.fecha?`<br>semana: ${txt(vs)}`:'');
+    h+=tile(fuerte?DASH_COL.rojo:'#2e7d32','currency-dollar','Dólar BNA venta','$ '+cotFmtDec(+cotCfg().dolarNominal||0,2),sub,(typeof puedeVerFinanzas!=='function'||puedeVerFinanzas())?"costosTab='config';nav('costos')":'');
+  }
   h+=`</div>`;
   // ---- Máquinas y procesos ----
   const sem=(()=>{const d=new Date();const dow=(d.getDay()+6)%7;d.setDate(d.getDate()-dow);const f=new Date(d);f.setDate(f.getDate()+5);return {ini:fmtD(d),fin:fmtD(f)};})();
@@ -5883,6 +6175,7 @@ function rDash(){
   let h=`<div class="ph"><div><div class="pt">${saludo}${u?', '+cotEsc(u.charAt(0).toUpperCase()+u.slice(1)):''}</div><div class="ps">${new Date().toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'long'})} · Panel de control</div></div><div style="display:flex;gap:6px"><button class="bp" onclick="nav('seg')"><i class="ti ti-traffic-lights"></i>Tablero de seguimiento</button></div></div>`;
   try{h+=tallerAvisosHTML();}catch(e){} // avisos que mandaron los maquinistas desde el Modo Taller
   try{h+=ppDashHTML();}catch(e){} // dónde está cada trabajo en pre-prensa (sin tener que preguntar)
+  try{h+=esperasDashHTML();}catch(e){}
   // Trabajos tercerizados sin el costo del proveedor cargado (presupuesto, o factura una vez lista/entregada)
   try{const tf=(S.ordenes||[]).filter(o=>o&&!o.archivada&&o.estado!=='cancelada'&&otTercFalta(o));
     if(tf.length)h+=`<div style="border:1.5px solid #9fd3c0;background:#f1faf6;border-radius:10px;padding:9px 12px;margin-bottom:12px;font-size:12px"><b style="color:#0f6e56"><i class="ti ti-building-factory"></i> Tercerizados sin costo cargado (${tf.length})</b> · ${tf.slice(0,12).map(o=>`<a href="#" onclick="om('vot',${o.id});return false" style="color:#185fa5;font-weight:700">${cotEsc(o.num)}</a> <span style="color:#888">(falta ${otTercFalta(o)})</span>`).join(' · ')}</div>`;}catch(e){}
@@ -5902,7 +6195,7 @@ function updateDashResults(){
   const diasRestantes=ent=>{if(!ent)return null;const d=new Date(ent+'T00:00:00');return Math.round((d-hoy)/(1000*60*60*24));};
 
   const fil=bDash.trim().toLowerCase();
-  const matchOT=o=>!fil||o.num.toLowerCase().includes(fil)||cNom(o.clienteId).toLowerCase().includes(fil)||(o.descripcion||'').toLowerCase().includes(fil);
+  const matchOT=o=>!fil||busca(fil,_otCampos(o));
 
   const hint=Q('dash-hint');
   if(hint)hint.innerHTML=fil?`<i class="ti ti-info-circle"></i> Filtrando por "${bDash}" · <a href="#" onclick="bDash='';Q('sdb').value='';updateDashResults();return false" style="color:#185fa5">limpiar</a>`:'';
@@ -5964,7 +6257,7 @@ function updateDashResults(){
   // Fichas recientes (no se filtran por OT/cliente, se muestran tal cual; si hay búsqueda, se ocultan para no confundir)
   h+=`<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><strong>Fichas recientes</strong><button onclick="nav('ficha')" style="font-size:11px">Ver todas</button></div>`;
   if(fil){
-    const fichasMatch=S.fichas.filter(f=>f.num.toLowerCase().includes(fil)||f.facRazonSocial.toLowerCase().includes(fil));
+    const fichasMatch=S.fichas.filter(f=>busca(fil,[f.num,f.facRazonSocial,f.descripcion,f.nPedido]));
     if(!fichasMatch.length)h+=`<div class="empty" style="padding:12px"><i class="ti ti-file-description"></i>Sin fichas para "${bDash}"</div>`;
     fichasMatch.slice(-5).reverse().forEach(f=>{h+=`<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:0.5px solid rgba(0,0,0,.05);cursor:pointer" onclick="fichaTab='ver';fichaVerID=${f.id};nav('ficha')"><div><div style="font-size:12px;font-weight:500">${hl(f.num,fil)}<span style="font-weight:400;color:#888"> — ${hl(f.facRazonSocial,fil)}</span></div><div style="font-size:10px;color:#aaa">${f.descripcion.substring(0,40)}…</div></div>${stBadge(f.estado)}</div>`;});
   }else{
@@ -6038,7 +6331,7 @@ function updateCotResults(){
     const norm=s=>sinT(s).replace(/\s+/g,'');
     const qs=sinT(f).replace(/(\d)\s*x\s*(?=\d)/g,'$1x').split(/\s+/).filter(Boolean); // "20 x 20" sigue siendo una medida
     rows=rows.filter(c=>{
-      const hay=[c.num,cNom(c.clienteId),c.tipoTrabajo,c.vendedor,c.notas];
+      const hay=[c.num,c.tipoTrabajo,c.vendedor,c.notas].concat(_cliCampos(c.clienteId));
       (c.itemsVariantes||[]).forEach(it=>{
         hay.push(it.nombre,it.desc);
         const co=it.costeo;
@@ -6079,7 +6372,7 @@ function updateCotResults(){
 
 function rOT(){
   let h=`<div class="ph"><div><div class="pt">Órdenes de trabajo</div><div class="ps">${S.ordenes.length} órdenes</div></div><button class="bp" onclick="om('not')"><i class="ti ti-plus"></i>Nueva OT</button></div>`;
-  h+=`<div class="sw"><input id="soti" type="text" placeholder="Buscar por número, cliente o descripción..." autocomplete="off" spellcheck="false" oninput="searchOT(this.value)" value="${bOT}"><i class="ti ti-search si"></i></div>`;
+  h+=`<div class="sw"><input id="soti" type="text" placeholder="Buscar por número, cliente, trabajo, material, cotización... (podés combinar palabras)" autocomplete="off" spellcheck="false" oninput="searchOT(this.value)" value="${bOT}"><i class="ti ti-search si"></i></div>`;
   h+=`<div id="ot-hint" class="sh"></div>`;
   const nArch=S.ordenes.filter(o=>o.archivada).length;
   h+=`<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px"><div class="tabs" style="margin-bottom:0">${['','pendiente','en_produccion','lista','entregada'].map(fl=>`<button class="tab ${fOT===fl?'on':''}" onclick="fOT='${fl}';bOT='';render()">${fl||'Todas'}</button>`).join('')}</div>`;
@@ -6105,7 +6398,7 @@ function updateOTResults(){
   // Base: por defecto se ocultan las OTs archivadas (mantiene el listado limpio y liviano con los años)
   let base=_verArchivadas?S.ordenes:S.ordenes.filter(o=>!o.archivada);
   let rows=fOT?base.filter(o=>o.estado===fOT):base;
-  if(f)rows=rows.filter(o=>o.num.toLowerCase().includes(f)||(o.descripcion||'').toLowerCase().includes(f)||cNom(o.clienteId).toLowerCase().includes(f));
+  if(f)rows=rows.filter(o=>busca(f,_otCampos(o)));
   rows=rows.slice().sort((a,b)=>(b.id||0)-(a.id||0)); // más nuevas arriba
   const totalOT=rows.length;
   const _otPg=_pagina(rows,pOT);pOT=_otPg.page;rows=_otPg.sl;const _otPgs=_otPg.pgs;
@@ -6151,6 +6444,65 @@ function pasoCol(p){
 }
 // Pasos que cuentan para el avance (excluye los N/A, ej. CTP en trabajos digitales)
 function pasosContables(o){return (o.pasos||[]).filter(p=>!p.na&&p.estado!=='na');}
+// ── EN ESPERA y OBSERVACIONES por paso ──
+const ESPERA_MOTIVOS={
+  ppd:['Esperando archivos del cliente','Error en los archivos — pedidos de nuevo','Esperando aprobación del cliente','Prueba de color / a probar tal día','Esperando definición (medidas, textos, troquel)'],
+  ctp:['CTP roto — esperando técnico','Faltan chapas','Falta revelador / insumos'],
+  papel:['Esperando papel del proveedor','Papel sin pedir','Falta stock'],
+  corte:['Esperando papel','Guillotina ocupada','Guillotina rota / cambio de cuchilla'],
+  imp:['Máquina rota — esperando técnico','Esperando tinta / Pantone','Esperando papel','Esperando chapas','Secado','Viene el cliente a probar en máquina'],
+  term:['Falta troquel / cliché','Secado','Máquina rota','Faltan insumos'],
+  ext:['Esperando al proveedor','Falta troquel / cliché','Todavía no se envió'],
+  cc:['Falta revisar','Hay fallas — ver observación'],
+  ent:['El cliente no puede recibir','Esperando flete','Falta remito / factura']
+};
+const _quienSoy=()=>getVendedor()||rolUsuario()||'';
+function _esperaAct(p){return (p&&p.espera&&p.estado!=='done')?p.espera:null;}
+function _cerrarEspera(p){if(!p||!p.espera)return;if(!Array.isArray(p.esperas))p.esperas=[];p.esperas.push(Object.assign({},p.espera,{hasta:new Date().toISOString()}));delete p.espera;}
+function _otRefrescar(id){sk('ordenes');render();if(document.querySelector('.mod.full'))updModal(mVOT(id));}
+function esperaAbrir(otId,idx){
+  const {o,p}=_tallerPaso(otId,idx);if(!o||!p)return;
+  const e=_esperaAct(p)||{},L=(ESPERA_MOTIVOS[pasoCol(p)]||ESPERA_MOTIVOS.term).concat('Otro');
+  _tallerModal(`<div style="font-size:17px;font-weight:800;margin-bottom:2px">En espera · ${cotEsc(o.num)}</div><div style="font-size:13px;color:#666;margin-bottom:12px">${cotEsc(p.nombre)}</div>
+    <label style="font-size:12px;font-weight:700;color:#555">¿Qué se está esperando?</label>
+    <select id="esp-mot" style="width:100%;font-size:14px;padding:8px;margin:4px 0 10px">${L.map(m=>`<option ${m===e.motivo?'selected':''}>${cotEsc(m)}</option>`).join('')}</select>
+    <label style="font-size:12px;font-weight:700;color:#555">Observación (opcional)</label>
+    <textarea id="esp-det" rows="3" placeholder="Ej: el cliente pasa el jueves a ver la prueba" style="width:100%;font-size:14px;padding:8px;margin:4px 0 10px">${cotEsc(e.detalle||'')}</textarea>
+    <label style="font-size:12px;font-weight:700;color:#555">¿Para qué fecha se espera? (opcional)</label>
+    <input id="esp-fec" type="date" value="${cotEsc(e.para||'')}" style="width:100%;font-size:14px;padding:8px;margin:4px 0 12px">
+    <div style="display:flex;gap:8px"><button onclick="tallerModalCerrar()" style="flex:1;font-size:14px;padding:10px">Cancelar</button><button class="bp" onclick="esperaGuardar(${otId},${idx})" style="flex:2;font-size:14px;padding:10px">Poner en espera</button></div>`);
+}
+function esperaGuardar(otId,idx){
+  const {o,p}=_tallerPaso(otId,idx);if(!o||!p)return;
+  const limpio=v=>String(v||'').replace(/[<>]/g,'').trim();
+  const prev=_esperaAct(p);
+  p.espera={motivo:limpio(Q('esp-mot').value).slice(0,80),detalle:limpio(Q('esp-det').value).slice(0,300),para:Q('esp-fec').value||'',desde:prev?prev.desde:new Date().toISOString(),por:_quienSoy()};
+  tallerModalCerrar();_otRefrescar(otId);
+}
+function esperaSacar(otId,idx){const {o,p}=_tallerPaso(otId,idx);if(!o||!p)return;_cerrarEspera(p);_otRefrescar(otId);}
+function pasoObsAgregar(otId,idx){
+  const {o,p}=_tallerPaso(otId,idx);if(!o||!p)return;
+  const el=Q('np'+idx),t=String((el&&el.value)||'').replace(/[<>]/g,'').trim().slice(0,300);
+  if(!t){alert('Escribí la observación en el casillero y después tocá "Guardar nota".');if(el)el.focus();return;}
+  if(!Array.isArray(p.obsHist))p.obsHist=[];p.obsHist.push({t,fecha:new Date().toISOString(),por:_quienSoy()});
+  if(p.obsHist.length>30)p.obsHist=p.obsHist.slice(-30);
+  el.value='';_otRefrescar(otId);
+}
+function _esperaTxt(e){const d=Math.floor((Date.now()-new Date(e.desde))/864e5);return `<b>${escHtml(e.motivo)}</b>${e.detalle?' — '+escHtml(e.detalle):''}${e.para?` · <b>para el ${e.para.split('-').reverse().slice(0,2).join('/')}</b>`:''} <span style="opacity:.75">· desde ${new Date(e.desde).toLocaleDateString('es-AR',{day:'2-digit',month:'2-digit'})}${d>0?` (${d} día${d!==1?'s':''})`:''}${e.por?' · '+escHtml(e.por):''}</span>`;}
+function pasoInfoHTML(p){
+  let h='';const e=_esperaAct(p);
+  if(e)h+=`<div style="font-size:11px;background:#fff4e2;border:1px solid #f0c27a;color:#7a4a00;border-radius:6px;padding:5px 8px;margin-top:4px"><i class="ti ti-hourglass"></i> EN ESPERA: ${_esperaTxt(e)}</div>`;
+  if(p.pausa&&p.estado==='active')h+=`<div style="font-size:11px;color:#c47d16;font-weight:700;margin-top:3px"><i class="ti ti-player-pause"></i> Pausado desde el taller: ${escHtml(p.pausa.motivo||'')}</div>`;
+  (p.obsHist||[]).slice(-5).forEach(n=>{h+=`<div style="font-size:11px;color:#555;margin-top:3px"><i class="ti ti-message" style="font-size:10px;color:#888"></i> ${escHtml(n.t)} <span style="color:#999">· ${fmtHora(n.fecha)}${n.por?' · '+escHtml(n.por):''}</span></div>`;});
+  return h;
+}
+// Panel: todo lo que está en espera, en cualquier sector
+function esperasDashHTML(){
+  const L=[];(S.ordenes||[]).forEach(o=>{if(!o||o.archivada||o.estado==='entregada'||o.estado==='cancelada')return;(o.pasos||[]).forEach(p=>{const e=_esperaAct(p);if(e)L.push({o,p,e});});});
+  if(!L.length)return '';
+  L.sort((a,b)=>(a.o.urgente?0:1)-(b.o.urgente?0:1)||String(a.e.para||'9999').localeCompare(String(b.e.para||'9999'))||String(a.e.desde).localeCompare(String(b.e.desde)));
+  return `<div style="border:1.5px solid #f0c27a;background:#fffaf0;border-radius:10px;padding:9px 12px;margin-bottom:12px;font-size:12px"><b style="color:#a35b00"><i class="ti ti-hourglass"></i> En espera (${L.length})</b>${L.slice(0,15).map(x=>`<div style="border-top:0.5px solid rgba(0,0,0,.06);margin-top:5px;padding-top:5px"><a href="#" onclick="om('vot',${x.o.id});return false" style="color:#222;font-weight:700">${cotEsc(x.o.num)}</a> <span style="color:#666">${cotEsc(cNom(x.o.clienteId))} · ${cotEsc(x.p.nombre)}</span> · <span style="color:#7a4a00">${_esperaTxt(x.e)}</span></div>`).join('')}</div>`;
+}
 // Genera los pasos estándar de producción. maq define CTP N/A; terminacion arma Terminación (interno) y Externos (con proveedor).
 function buildPasos(maq,terminacion,opts){
   const xr=esXerox(maq);
@@ -6270,7 +6622,7 @@ function updateSegResults(){
   if(fSeg==='ppp')rows=rows.filter(o=>pendCol('ppd')(o)||pendCol('ctp')(o));
   if(fSeg==='pcorte')rows=rows.filter(pendCol('papel'));
   if(fSeg==='pimp')rows=rows.filter(pendCol('imp'));
-  if(fil)rows=rows.filter(o=>o.num.toLowerCase().includes(fil)||cNom(o.clienteId).toLowerCase().includes(fil)||(o.descripcion||'').toLowerCase().includes(fil));
+  if(fil)rows=rows.filter(o=>busca(fil,_otCampos(o)));
   rows.sort((a,b)=>{const da=a.entrega!=null&&a.entrega!==''?dR(a.entrega):9999;const db=b.entrega!=null&&b.entrega!==''?dR(b.entrega):9999;return da-db;});
   // Resumen
   const nAtr=act.filter(o=>o.entrega&&dR(o.entrega)<0).length;
@@ -7823,7 +8175,7 @@ function isHoy(d){return fmtD(d)===fmtD(new Date());}
 function planFiltraPills(q){
   q=(q||'').trim().toLowerCase();
   const cont=document.getElementById('plan-pills');if(!cont)return;
-  cont.querySelectorAll('.ot-pill').forEach(el=>{const s=el.getAttribute('data-s')||'';el.style.display=(!q||s.includes(q))?'':'none';});
+  cont.querySelectorAll('.ot-pill').forEach(el=>{el.style.display=busca(q,[el.getAttribute('data-s')||''])?'':'none';});
 }
 function rCalSemanal(maq){
   const lun=getLunes(planOffset);
@@ -8107,12 +8459,9 @@ function updateFichaResults(){
   const f=bFicha.trim().toLowerCase();
   let rows=S.fichas;
   if(f)rows=rows.filter(x=>{
-    if(x.num.toLowerCase().includes(f))return true;
-    if((x.nPedido||'').toLowerCase().includes(f))return true;
-    if(x.facRazonSocial.toLowerCase().includes(f))return true;
-    if((x.descripcion||'').toLowerCase().includes(f))return true;
     const otIds=Array.isArray(x.otIds)?x.otIds:(x.otId?[x.otId]:[]);
-    return otIds.some(oid=>{const o=S.ordenes.find(y=>y.id===oid);return o&&o.num.toLowerCase().includes(f);});
+    const ots=otIds.map(oid=>S.ordenes.find(y=>y.id===oid)).filter(Boolean);
+    return busca(f,[x.num,x.nPedido,x.facRazonSocial,x.descripcion].concat(...ots.map(_otCampos)));
   });
   rows=rows.slice().sort((a,b)=>(b.id||0)-(a.id||0)); // más nuevas arriba
   const hint=Q('ficha-hint');
@@ -9090,6 +9439,8 @@ function rTaller(){
           ${pu.tipo==='ppd'?`<div style="margin-top:6px">${_ppEst(o)?ppBadge(o):'<span style="font-size:13px;color:#888">Marcá en qué está:</span>'}${o.pp&&o.pp.nota?`<div style="font-size:13px;color:#555;margin-top:3px">${cotEsc(o.pp.nota)}</div>`:''}${ppBotonesHTML(o,true)}</div>`:''}
           ${pu.tipo==='imp'&&o.pp&&!o.pruebaOK&&o.arteOK?`<div style="font-size:14px;color:#a32d2d;font-weight:700;margin-top:4px"><i class="ti ti-file-alert"></i> Prueba digital sin aprobar: no arrancar</div>`:''}
           ${pu.tipo==='imp'&&!o.arteOK?`<div style="font-size:14px;color:#a32d2d;font-weight:700;margin-top:4px"><i class="ti ti-palette-off"></i> Arte sin aprobar por el cliente: no arrancar</div>`:''}
+          ${_esperaAct(p)||(p.obsHist||[]).length?`<div style="font-size:13px">${pasoInfoHTML(p)}</div>`:''}
+          <button onclick="esperaAbrir(${o.id},${o.pasos.indexOf(p)})" style="font-size:13px;padding:6px 10px;margin-top:5px;color:#a35b00;border-color:#e0a030"><i class="ti ti-hourglass"></i> ${_esperaAct(p)?'Cambiar espera':'En espera'}</button>${_esperaAct(p)?` <button onclick="esperaSacar(${o.id},${o.pasos.indexOf(p)})" style="font-size:13px;padding:6px 10px;margin-top:5px;color:#1a7f37;border-color:#1a7f37">Sacar espera</button>`:''}
           ${(o.cambios||[]).length?`<div style="font-size:13px;color:#a35b00;font-weight:700;margin-top:4px"><i class="ti ti-arrows-diff"></i> OT MODIFICADA: ${cotEsc((o.cambios[o.cambios.length-1].dif||[]).join(' · '))}${o.cambios.some(c=>!c.autorizado)?' <span style="color:#a32d2d">(cambio sin autorizar: consultá antes de arrancar)</span>':''}</div>`:''}
           ${obsProdAviso(o,pu.tipo==='imp'?'imp':'term',true)}
           ${(o.avisosTaller||[]).filter(x=>!x.visto).length?`<div style="font-size:12px;color:#a32d2d;margin-top:4px"><i class="ti ti-message-report"></i> Hay avisos sin ver por el coordinador</div>`:''}
@@ -9113,7 +9464,7 @@ function tallerIniciar(otId,idx){
   if(pasoCol(p)==='imp'&&!_arteCheck(o,'No se puede arrancar la impresión sin el OK del arte.'))return;
   const op=tallerOperario();if(!op){alert('Poné tu nombre en "Operario".');return;}
   p.estado='active';if(!p.fechaInicio)p.fechaInicio=new Date().toISOString();
-  p.operario=op;p.tallerPuesto=pu.n;delete p.pausa;
+  p.operario=op;p.tallerPuesto=pu.n;delete p.pausa;_cerrarEspera(p);
   recomputeEstadoOT(o);sk('ordenes');render();
 }
 // Ventanita táctil del taller (pausa / terminar / aviso)
@@ -9379,7 +9730,7 @@ function rRec(){
   h+=`<div class="tabs" style="flex-wrap:wrap">${cls.map(c=>`<button class="tab ${c.id==recCli?'on':''}" onclick="recCli=${JSON.stringify(c.id).replace(/"/g,'&quot;')};render()">${c.sig?`<b>${cotEsc(c.sig)}</b> · `:''}${cotEsc(c.nombre)} <span style="color:#888;font-size:10px">(${recArts(c.id).filter(a=>a.activo!==false).length})</span></button>`).join('')}</div>`;
   const aj=_recAjustes(recCli),ultAj=aj[aj.length-1];
   h+=`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
-    <input id="rec-busca" value="${cotEsc(recBusca)}" placeholder="Buscar código o nombre…" oninput="recBusca=this.value;recTablaUpd()" style="flex:1;min-width:200px;font-size:13px;padding:7px 10px">
+    <div class="sw" style="flex:1;min-width:200px;margin:0"><input id="rec-busca" value="${cotEsc(recBusca)}" placeholder="Buscar código o nombre…" oninput="recBusca=this.value;recTablaUpd()"></div>
     <select onchange="recFiltro=this.value;recTablaUpd()" style="font-size:12px;padding:6px"><option value="" ${!recFiltro?'selected':''}>Todos</option><option value="sel" ${recFiltro==='sel'?'selected':''}>Solo con cantidad</option><option value="stock" ${recFiltro==='stock'?'selected':''}>Con stock</option><option value="sinficha" ${recFiltro==='sinficha'?'selected':''}>Sin ficha técnica</option><option value="inact" ${recFiltro==='inact'?'selected':''}>Dados de baja</option></select>
     <button onclick="recLeerAbrir()" title="Pegá una foto, captura o texto de la solicitud de presupuesto: la IA lee códigos y cantidades y los carga acá" style="color:#7b3fa0;border-color:#c9a8e0;font-weight:700"><i class="ti ti-sparkles"></i>Leer pedido (foto o texto)</button>
     <button onclick="recCargarUltimo()" title="Pone en cada artículo la cantidad del último pedido"><i class="ti ti-history"></i>Cantidades del último pedido</button>
@@ -9399,7 +9750,7 @@ function recTablaUpd(){
   if(recFiltro==='sinficha')l=l.filter(a=>!a.desc);
   if(recFiltro==='stock')l=l.filter(a=>recStock(a)>0);
   if(q){const qc=_recCodNorm(q); // "tsi12", "TSI 12", "hc34", "du1" encuentran el código aunque falten espacios o ceros
-    l=l.filter(a=>(String(a.cod||'')+' '+a.nombre+' '+(a.desc||'')).toLowerCase().includes(q)||(qc&&_recCodNorm(a.cod).startsWith(qc)));}
+    l=l.filter(a=>busca(q,[a.cod,a.nombre,a.desc])||(qc&&_recCodNorm(a.cod).startsWith(qc)));}
   l=l.slice().sort((x,y)=>String(x.cod||'zz').localeCompare(String(y.cod||'zz'),'es',{numeric:true})||String(x.nombre).localeCompare(String(y.nombre)));
   if(!l.length){tb.innerHTML=`<tr><td colspan="7"><div class="empty" style="padding:16px">Ningún artículo en esta vista</div></td></tr>`;recPieUpd();return;}
   const T={lista:['','de la lista'],interp:['#ba7517','entre dos cantidades de la lista'],estim:['#c05600','estimado: esa cantidad no está en la lista'],sin:['#a32d2d','sin precio en la lista'],manual:['#1a7f37','escrito a mano']};
@@ -10293,7 +10644,7 @@ function selCli(ii,hi,id,nom){Q(ii).value=nom;Q(hi).value=id;Q('dd-'+ii).classLi
 function filtCli(ii,hi){
   const f=Q(ii).value.toLowerCase();Q(hi).value='';
   const dd=Q('dd-'+ii);dd.classList.add('open');
-  const filt=f?alfa(S.clientes).filter(c=>c.nombre.toLowerCase().includes(f)||(c.fantasia||'').toLowerCase().includes(f)||(c.cuit||'').includes(f)):alfa(S.clientes);
+  const filt=f?alfa(S.clientes).filter(c=>busca(f,[c.nombre,c.fantasia,c.cuit])):alfa(S.clientes);
   if(filt.length===0){
     dd.innerHTML=`<div class="aco" style="color:#888">Sin resultados · <span style="color:#185fa5;cursor:pointer;text-decoration:underline" onmousedown="omNewCli('${ii}','${hi}')">+ Crear "${Q(ii).value}"</span></div>`;
   } else {
@@ -10426,7 +10777,7 @@ function om(t,id){
   const h=fn();if(!h)return;
   const ov=document.createElement('div');ov.className='ov';ov.id='ov';
   const inner=document.createElement('div');
-  inner.className='mod'+(t==='nc2'?' wide':'');
+  inner.className='mod'+(t==='nc2'?' wide':t==='vot'?' full':''); // la OT se ve casi a pantalla completa
   // Cotización nueva / en edición: SOLO se cierra con la X o con el botón Cancelar de abajo, sin preguntar.
   // Un clic afuera o la tecla Escape no hacen nada (así no se pierde lo cargado por un clic de más).
   const MODALES_PROTEGIDOS=['nc2','ec2'];
@@ -10788,19 +11139,27 @@ function aiMatchPapelMaq(material,gramaje,maq){
 }
 // Papel sugerido por la IA → selección del CATÁLOGO (familia + gramaje más cercano + acabado). null si no reconoce la familia.
 function aiMatchCat(material,gramaje,texto){
-  const m=(String(material||'')+' '+String(texto||'')).toLowerCase();const cat=cotPapelCat();
+  const cat=cotPapelCat();
   const byId=id=>cat.find(f=>f.id===id);
-  let fam=null,vi=0;
-  if(/sobre/.test(m))fam=byId('sobres');
-  else if(/\bopp\b/.test(m)){fam=byId('auto');if(fam){const i=(fam.variantes||[]).findIndex(v=>/opp/i.test(v.nombre)&&(/bril/.test(m)?/bril/i.test(v.nombre):/mate/i.test(v.nombre)));vi=i>=0?i:0;}}
-  else if(/auto\s*adh|autoadh|adhesiv/.test(m))fam=byId('auto');
-  else if(/ilus|couch/.test(m))fam=byId('ilus');
-  else if(/obra|bond/.test(m))fam=byId('obra');
-  else if(/tri?plex|cartul|\btx\b/.test(m))fam=byId('triplex');
-  if(!fam){ // familia agregada por el usuario: por nombre
-    fam=cat.find(f=>String(f.nombre||'').toLowerCase().split(/\s+/).some(t=>t.length>=4&&m.includes(t)))||null;
-  }
-  if(!fam)return null;
+  // Primero el MATERIAL que dijo la IA; la descripción solo si el material no alcanza, y SIN lo del laminado
+  // (ej. "Ilustración 250 ... laminado OPP brillo f/d": el OPP es el laminado, no el papel)
+  const famDe=m=>{
+    let fam=null,vi=0;
+    if(/sobre/.test(m))fam=byId('sobres');
+    else if(/\bopp\b/.test(m)&&/auto\s*adh|autoadh|adhesiv|etiquet|sticker|calco/.test(m)||(/\bopp\b/.test(m)&&!/ilus|couch|obra|bond|tri?plex|cartul|\btx\b/.test(m))){fam=byId('auto');if(fam){const i=(fam.variantes||[]).findIndex(v=>/opp/i.test(v.nombre)&&(/bril/.test(m)?/bril/i.test(v.nombre):/mate/i.test(v.nombre)));vi=i>=0?i:0;}}
+    else if(/auto\s*adh|autoadh|adhesiv/.test(m))fam=byId('auto');
+    else if(/ilus|couch/.test(m))fam=byId('ilus');
+    else if(/obra|bond/.test(m))fam=byId('obra');
+    else if(/tri?plex|cartul|\btx\b/.test(m))fam=byId('triplex');
+    if(!fam)fam=cat.find(f=>String(f.nombre||'').toLowerCase().split(/\s+/).some(t=>t.length>=4&&m.includes(t)))||null; // familia agregada por el usuario
+    return fam?{fam,vi}:null;
+  };
+  const sinLam=t=>String(t||'').toLowerCase().replace(/(laminad\w*|plastificad\w*|polilaminad\w*)[^,;.\/]*/g,' ');
+  const mMat=String(material||'').toLowerCase();
+  const m=(mMat+' '+sinLam(texto)).trim();
+  const r0=famDe(mMat)||famDe(m);
+  if(!r0)return null;
+  const fam=r0.fam,vi=r0.vi;
   const s={fam:fam.id,grs:0,acabado:'',var:vi,fmt:'',cut:'',marca:'',papelera:''};
   if(fam.modo==='kg'){
     const gs=_catGramajes(fam);const g=+gramaje||0;
@@ -12112,6 +12471,7 @@ function mVOT(id){
   h+=otAprobada(o)
     ?`<div style="background:#eaf3de;border:1px solid #86efac;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:12px;color:#27500a;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><span><i class="ti ti-circle-check"></i> OT aprobada el ${o.aprobadaOT.fecha}${o.aprobadaOT.por?' · '+o.aprobadaOT.por:''}</span><button onclick="aprobarOT(${o.id})" style="font-size:11px;padding:3px 8px">Quitar aprobación</button></div>`
     :`<div style="background:#fcebeb;border:1px solid #f7c1c1;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:12px;color:#791f1f;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><span><i class="ti ti-alert-triangle"></i> OT sin aprobar — no se puede comprar papel ni planificar hasta el OK.</span><button class="bs" onclick="aprobarOT(${o.id})" style="font-size:11px;padding:4px 9px"><i class="ti ti-circle-check"></i>Aprobar OT</button></div>`;
+  h+=`<div class="ot3"><div>`; // columna 1: estado y datos · columna 2: el trabajo · columna 3: seguimiento
   h+=otCambiosHTML(o);
   try{h+=ppOTHTML(o);}catch(e){}
   h+=`<div class="kv"><span class="kk">Arte del cliente</span><span class="kval">${arteBadge(o,true)}</span></div>`;
@@ -12130,6 +12490,7 @@ function mVOT(id){
     const et=dh<=2?'URGENTE':dh<=5?'Ajustado':'Con tiempo';
     h+=`<div class="kv"><span class="kk">Días hábiles para producir</span><span class="kval"><span style="background:${bg};color:${col};font-weight:700;padding:2px 9px;border-radius:12px;font-size:12px">${dh} día${dh!==1?'s':''} · ${et}</span></span></div>`;
   }
+  h+=`</div><div>`;
   if(o.nombreCorto)h+=`<div style="margin-top:8px;font-size:14px;font-weight:700;color:#185fa5">${escHtml(o.nombreCorto)}</div>`;
   h+=`<div style="margin-top:8px;background:#f5f5f3;border-radius:7px;padding:9px;font-size:12px;line-height:1.5;white-space:pre-line">${o.descripcion?_descHtml(o.descripcion):'—'}</div>`;
   h+=`<div style="margin-top:8px">${obsProdHTML(o.obsProd,`otObsProdSet(${o.id},KEY,this.value)`,'Observaciones para producción')}</div>`;
@@ -12173,6 +12534,7 @@ function mVOT(id){
   }
 
   // Seguimiento de pasos
+  h+=`</div><div>`;
   h+=sec2('Seguimiento de producción','list-check');
   h+=`<div style="margin-bottom:4px">`;
   o.pasos.forEach((p,i)=>{
@@ -12185,9 +12547,10 @@ function mVOT(id){
     }else if(p.estado==='active'&&p.fechaInicio){
       tInfo=`<div style="font-size:10px;color:#888;margin-top:2px"><i class="ti ti-clock" style="font-size:9px"></i> Iniciado ${fmtHora(p.fechaInicio)} · <strong style="color:#b8860b">en curso</strong></div>`;
     }
-    h+=`<div style="display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-bottom:0.5px solid rgba(0,0,0,.05)"><div class="sdot ${p.estado}" style="margin-top:1px">${p.estado==='done'?'<i class="ti ti-check" style="font-size:9px"></i>':p.estado==='active'?'▶':(i+1)}</div><div style="flex:1"><div style="font-size:12px;font-weight:500">${p.nombre}${p.fecha?` <span style="font-weight:400;color:#888">${p.fecha}</span>`:''} ${a&&a.nombre?`<span class="rtag ${a.tipo==='maq'?'maq':a.tipo==='fle'?'ext':'ext'}" style="font-size:10px"><i class="ti ti-${a.tipo==='maq'?'tool':a.tipo==='fle'?'truck-delivery':'user'}" style="font-size:9px"></i>${a.nombre}</span>`:''}</div>${tInfo}${p.nota?`<div style="font-size:11px;color:#888">${p.nota}</div>`:''}${p.estado!=='done'?`<div style="margin-top:4px;display:flex;gap:4px;flex-wrap:wrap"><input id="np${i}" placeholder="Nota..." style="font-size:11px;padding:3px 7px">${pasoCol(p)==='corte'?`<button onclick="cm();om('corteMov',${o.id})" title="Trabajo en guillotina: ver stock de papel, registrar el corte e imputar el costo real a esta OT" style="font-size:11px;color:#7b3fa0;border-color:#7b3fa0"><i class="ti ti-cut"></i> Guillotina / stock</button>`:''}<button class="bs" onclick="avPN(${o.id},${i})"><i class="ti ti-check"></i>${p.estado==='pending'?'Iniciar':'Completar'}</button></div>`:`${pasoCol(p)==='corte'?`<div style="margin-top:3px"><button onclick="cm();om('corteMov',${o.id})" style="font-size:10px;color:#7b3fa0;border-color:#7b3fa0"><i class="ti ti-cut"></i> Ver corte</button></div>`:''}`}</div></div>`;
+    h+=`<div style="display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-bottom:0.5px solid rgba(0,0,0,.05)"><div class="sdot ${p.estado}" style="margin-top:1px">${p.estado==='done'?'<i class="ti ti-check" style="font-size:9px"></i>':p.estado==='active'?'▶':(i+1)}</div><div style="flex:1"><div style="font-size:12px;font-weight:500">${p.nombre}${p.fecha?` <span style="font-weight:400;color:#888">${p.fecha}</span>`:''} ${a&&a.nombre?`<span class="rtag ${a.tipo==='maq'?'maq':a.tipo==='fle'?'ext':'ext'}" style="font-size:10px"><i class="ti ti-${a.tipo==='maq'?'tool':a.tipo==='fle'?'truck-delivery':'user'}" style="font-size:9px"></i>${a.nombre}</span>`:''}</div>${tInfo}${p.nota?`<div style="font-size:11px;color:#888">${p.nota}</div>`:''}${pasoInfoHTML(p)}${p.estado!=='done'?`<div style="margin-top:4px;display:flex;gap:4px;flex-wrap:wrap"><button onclick="pasoObsAgregar(${o.id},${i})" title="Guarda lo escrito como observación, con fecha y quién" style="font-size:11px"><i class="ti ti-message-plus"></i> Guardar nota</button><button onclick="esperaAbrir(${o.id},${i})" style="font-size:11px;color:#a35b00;border-color:#e0a030"><i class="ti ti-hourglass"></i> ${_esperaAct(p)?'Cambiar espera':'En espera'}</button>${_esperaAct(p)?`<button onclick="esperaSacar(${o.id},${i})" style="font-size:11px;color:#1a7f37;border-color:#1a7f37"><i class="ti ti-player-play"></i> Ya llegó / sacar espera</button>`:''}<input id="np${i}" placeholder="Nota..." style="font-size:11px;padding:3px 7px">${pasoCol(p)==='corte'?`<button onclick="cm();om('corteMov',${o.id})" title="Trabajo en guillotina: ver stock de papel, registrar el corte e imputar el costo real a esta OT" style="font-size:11px;color:#7b3fa0;border-color:#7b3fa0"><i class="ti ti-cut"></i> Guillotina / stock</button>`:''}<button class="bs" onclick="avPN(${o.id},${i})"><i class="ti ti-check"></i>${p.estado==='pending'?'Iniciar':'Completar'}</button></div>`:`${pasoCol(p)==='corte'?`<div style="margin-top:3px"><button onclick="cm();om('corteMov',${o.id})" style="font-size:10px;color:#7b3fa0;border-color:#7b3fa0"><i class="ti ti-cut"></i> Ver corte</button></div>`:''}`}</div></div>`;
   });
   h+=`</div>`;
+  h+=`</div></div>`; // fin de las 3 columnas
   h+=`<div class="mf"><button onclick="cm()">Cerrar</button><button onclick="om('editOT',${id})"><i class="ti ti-edit"></i>Editar detalle</button><button onclick="om('procAdv','${id}|ext')"><i class="ti ti-stack-2"></i>Procesos term./ext.</button><button onclick="om('asgn',${id})"><i class="ti ti-cpu"></i>Asignar recursos</button>${o.estado!=='entregada'?`<button class="bp" onclick="cm();om('nrem',${id})"><i class="ti ti-truck-delivery"></i>Remito</button>`:''}</div>`;
   return h;
 }
@@ -13439,7 +13802,7 @@ function updateOT(id){
   else om('vot',id);
 }
 function avP(otId,nom){const o=S.ordenes.find(x=>x.id===otId);if(!o)return;const p=o.pasos.find(x=>x.nombre===nom);if(!p)return;if(!_arteAntesDeAvanzar(o,p))return;const now=new Date();const h=now.toISOString().slice(0,10);if(p.estado==='pending'){p.estado='active';p.fechaInicio=now.toISOString();}else if(p.estado==='active'){p.estado='done';p.fecha=h;p.fechaFin=now.toISOString();autoPlanReal(o,p);}recomputeEstadoOT(o);sk('ordenes');render();}
-function avPN(otId,idx){const o=S.ordenes.find(x=>x.id===otId);if(!o)return;const p=o.pasos[idx];if(!_arteAntesDeAvanzar(o,p))return;const n=Q('np'+idx);if(n&&n.value)p.nota=n.value;const now=new Date();const h=now.toISOString().slice(0,10);if(p.estado==='pending'){p.estado='active';p.fechaInicio=now.toISOString();}else if(p.estado==='active'){p.estado='done';p.fecha=h;p.fechaFin=now.toISOString();autoPlanReal(o,p);}recomputeEstadoOT(o);sk('ordenes');cm();om('vot',otId);}
+function avPN(otId,idx){const o=S.ordenes.find(x=>x.id===otId);if(!o)return;const p=o.pasos[idx];if(!_arteAntesDeAvanzar(o,p))return;const n=Q('np'+idx);if(n&&n.value)p.nota=n.value;_cerrarEspera(p);const now=new Date();const h=now.toISOString().slice(0,10);if(p.estado==='pending'){p.estado='active';p.fechaInicio=now.toISOString();}else if(p.estado==='active'){p.estado='done';p.fecha=h;p.fechaFin=now.toISOString();autoPlanReal(o,p);}recomputeEstadoOT(o);sk('ordenes');cm();om('vot',otId);}
 async function savRem(){const cid=gCid('rem-id');if(!cid){alert('Seleccioná un cliente');return;}const otId=parseInt(Q('remo').value)||null;const ot=otId?S.ordenes.find(o=>o.id===otId):null;const numSeq=await nid('rem'),id=uid(),num=`R-${String(numSeq).padStart(4,'0')}`;S.remitos.push({id,num,clienteId:cid,otNum:ot?.num||'',fecha:Q('rf').value,dir:Q('rd').value,det:Q('rdet').value,estado:'emitido'});sk('remitos');cm();render();}
 function mkRem(id,st){const i=S.remitos.findIndex(r=>r.id===id);if(i>=0){S.remitos[i].estado=st;sk('remitos');cm();render();}}
 function savGas(){const c=Q('gc')?.value.trim();if(!c){alert('Ingresá el concepto');return;}const id=uid();S.gastos.push({id,concepto:c,tipo:Q('gti').value,monto:parseFloat(Q('gm').value)||0,mes:Q('gme').value});sk('gastos');cm();render();}

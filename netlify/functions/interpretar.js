@@ -69,6 +69,14 @@ exports.handler = async (event) => {
       items: (Array.isArray(e && e.items) ? e.items : []).slice(0, 15).map(it => ({ nombre: String((it && it.nombre) || '').slice(0, 40), tipo: String((it && it.tipo) || '').slice(0, 20), opcional: !!(it && it.opcional), nota: String((it && it.nota) || '').slice(0, 80) }))
     }))
   };
+  // Cotizaciones anteriores parecidas (las elige el navegador): así cotiza COMA. Se pasan como JSON acotado.
+  let ejemplosTxt = '';
+  try {
+    const ej = (Array.isArray(c0.ejemplos) ? c0.ejemplos : []).slice(0, 8);
+    ejemplosTxt = JSON.stringify(ej, (k, v) => typeof v === 'string' ? v.slice(0, 300) : v);
+    if (ejemplosTxt.length > 16000) ejemplosTxt = JSON.stringify(ej.slice(0, 4), (k, v) => typeof v === 'string' ? v.slice(0, 200) : v).slice(0, 16000);
+    if (ejemplosTxt === '[]') ejemplosTxt = '';
+  } catch (e) { ejemplosTxt = ''; }
   // Imágenes opcionales (captura de Excel, foto de una tabla, etc.)
   const okMedia = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
   const imagenes = (Array.isArray(body.imagenes) ? body.imagenes : [])
@@ -99,14 +107,21 @@ Reglas:
 - cantidades: incluí TODAS las que pida el cliente (si pide varias tiradas, ponelas todas en el array).
 - OPCIONES / ALTERNATIVAS: si el cliente pide cotizar opciones distintas del MISMO producto (colores "4/0 y 4/4", papeles o gramajes "200 y 250 g", acabado "mate o brillo", medidas, con o sin laminado…), devolvé UN ÍTEM POR CADA COMBINACIÓN de esas opciones, y cada ítem con TODAS las cantidades pedidas. Ej.: "4/0 y 4/4, Ilus 200 y 250 g, x 200/500" = 4 ítems (4/0 200 g · 4/4 200 g · 4/0 250 g · 4/4 250 g), cada uno con cantidades [200, 500]. En cada ítem, "colores", "material" y "gramaje" van con el valor de ESA opción (nunca "200/250" ni "4/0 o 4/4"), y el "nombre" lleva el producto + la opción para distinguirlos (ej. "Flyer Evento Golf 2026 · 4/0 · Ilus 200 g"); la "descripcion" también describe solo esa opción. Esto NO contradice la regla de abajo: las opciones son productos alternativos, no partes de un mismo producto.
 - descripcion: una sola línea, clara y completa, como la escribiría un impresor: cantidad, medida, colores, material y terminaciones.
-- LAMINADO / PLASTIFICADO: si el pedido menciona laminado, plastificado, OPP, soft touch, mate o brillo, va en el campo "laminado" (NO en procesos). Elegí el más parecido de este catálogo: ${JSON.stringify(ctx.laminados || [])}. Poné laminado.frenteYDorso=true si dice "f/d", "frente y dorso" o "ambas caras"; false si es solo frente.
+- LAMINADO / PLASTIFICADO: si el pedido menciona laminado, plastificado, OPP, soft touch, mate o brillo, va en el campo "laminado" (NO en procesos). Elegí el más parecido de este catálogo: ${JSON.stringify(ctx.laminados || [])}. Poné laminado.frenteYDorso=true si dice "f/d", "frente y dorso" o "ambas caras"; false si es solo frente. OJO: "material" es SOLO el papel que se imprime (ej. "Ilustración 250 + laminado OPP brillo" → material "Ilustración", gramaje 250, y el OPP va en laminado). Solo es material OPP/autoadhesivo si el producto es una etiqueta, sticker o autoadhesivo.
 - procesos: terminaciones detectadas. Mapeá al más parecido de este catálogo: ${JSON.stringify(ctx.procesos || [])}. Sinónimos importantes: "plegado" = "trazado" = "hendido" = "doblez" (es un proceso de doblado/plegado); "troquel"/"troquelado" = troquelado; "encolado"/"pegado" = pegado; "abrochado" = encuadernación abrochada; "anillado"/"espiralado" = anillado.
 - PRODUCTO = UN SOLO ÍTEM: devolvé UN ítem de venta por producto terminado que compra el cliente. NUNCA dividas un trabajo compuesto (revista/catálogo, bolsa, estuche, block...) en varios ítems. Sus partes (tapa, interior, cuerpo, fondo, troquel, abrochado, armado, pegado...) son parte del COSTEO interno de ese único ítem, NO ítems de venta separados. Las terminaciones y el encuadernado (abrochado, doblado, troquelado, pegado, anillado...) van en "procesos". En "familia" poné el nombre de la familia SOLO si el producto ES de esa familia (una agenda no es una carpeta, un block no es una revista); si no encaja claramente, dejalo vacío. Catálogo de composiciones internas (te sirve de guía de qué lleva cada trabajo, NO para crear ítems): ${JSON.stringify(ctx.estructuras || [])}.
 - REVISTA / CATÁLOGO: es UN solo ítem. Si la tapa y el interior van en el MISMO papel y gramaje (self-cover), tratala como una sola pieza: material = ese papel, gramaje = ese gramaje, colores = los de impresión (ej. "4/4"), y el abrochado/encuadernado en "procesos". Sólo si la tapa va en un papel o gramaje DISTINTO al interior, aclaralo en la descripción (ej. "tapa Ilus 300g / interior Ilus 150g"). Las páginas siempre son múltiplo de 4.
 - PAGINADO (revista/catálogo): además completá el objeto "revista" con tapaPags (normalmente 4), intPags (SOLO las páginas INTERIORES, sin la tapa. OJO: "revista de 24 páginas" o "24 págs con tapa" es el TOTAL → tapaPags 4 e intPags 20; solo si dice "20 páginas + tapa", "interior de 20" o "20 págs más tapa" el interior es 20. Ante la duda, el número que da el cliente es el total con tapa), tapaColores e intColores (ej. "4/4"). El sistema usa esto para armar solo los pliegos: la tapa es 1 pliego y el interior sale de las páginas (cada hoja A3 plegada = 4 páginas A4, y en la SM74 entran 2 hojas por pliego; ej. 24 páginas → 6 hojas → 3 pliegos). No calcules vos los pliegos, solo pasá las páginas. Si tapa e interior van en papel o gramaje distinto, completá tapaMaterial/tapaGramaje e intMaterial/intGramaje (ej. tapa Ilustración 130 / interior Ilustración 115). Poné siempre medidaCerrada (ej. "14,85x21"). El abrochado/acaballado va en procesos como "abrochado" (no es puntillado).
 - IMÁGENES / TABLAS: si viene una imagen (captura de Excel, foto, planilla), leela con cuidado. Si es una tabla, CADA FILA es un ítem separado: creá un item por cada fila (aunque sean muchos y muy parecidos, no los agrupes ni los resumas). Respetá las columnas (producto, medida, material, cantidad, colores, proceso). Transcribí números y medidas tal cual figuran. Si una fila tiene varias cantidades, poné todas en "cantidades".
 - INSTRUCCIÓN GENERAL + IMAGEN: cuando el texto del usuario da una indicación general (ej. "todos estos en autoadhesivo con medio corte") y la imagen trae la lista, aplicá esa indicación a TODOS los ítems de la imagen (mismo material/proceso/máquina), salvo que una fila diga explícitamente otra cosa. El texto manda sobre lo que falte en la tabla. "medio corte" o "kiss cut" en autoadhesivo es un proceso.
-- Si un dato no está en el pedido, poné tu mejor sugerencia técnica (un humano revisa y aprueba todo). No inventes datos del cliente (nombre, CUIT, etc.).`;
+- Si un dato no está en el pedido, poné tu mejor sugerencia técnica (un humano revisa y aprueba todo). No inventes datos del cliente (nombre, CUIT, etc.).${ejemplosTxt ? `
+
+CÓMO COTIZA COMA — cotizaciones reales anteriores parecidas a este pedido (ref = número de cotización, con #n si es el ítem n; estado aprobada = el cliente la aceptó). Son la MEJOR guía, por encima de las sugerencias generales de arriba:
+- Imitá sus decisiones: máquina, papel y gramaje, colores, medida y poses, laminado, procesos y terceros. Si para un producto igual se usó otra máquina o papel que el que dirían las reglas generales, seguí al ejemplo.
+- Redactá "nombre" y "descripcion" con el MISMO estilo, orden y abreviaturas que los ejemplos (ej. "100 Tal. X 100 Unid. 1/1 PNE 294 // 21 X 29,7cm // OBRA 70").
+- Si el pedido es el MISMO trabajo que un ejemplo o una variante muy cercana (mismo producto y cliente, o misma pieza con otra cantidad), poné su ref en "referencia" de ese ítem; si solo se parece en general, dejá "referencia" vacía.
+- Los precios de los ejemplos son de esa fecha: no los copies, sirven solo de referencia.
+Ejemplos: ${ejemplosTxt}` : ''}`;
 
   // Structured output vía "tool use": la IA devuelve datos con este molde exacto (JSON garantizado).
   const tool = {
@@ -134,7 +149,8 @@ Reglas:
               maquina: { type: 'string' },
               laminado: { type: 'object', properties: { tipo: { type: 'string' }, frenteYDorso: { type: 'boolean' } } },
               revista: { type: 'object', description: 'Solo para revista/catálogo/cuaderno: paginado para armar los pliegos.', properties: { tapaPags: { type: 'number' }, intPags: { type: 'number' }, tapaColores: { type: 'string' }, intColores: { type: 'string' }, tapaMaterial: { type: 'string' }, tapaGramaje: { type: 'number' }, intMaterial: { type: 'string' }, intGramaje: { type: 'number' } } },
-              procesos: { type: 'array', items: { type: 'string' } }
+              procesos: { type: 'array', items: { type: 'string' } },
+              referencia: { type: 'string', description: 'Ref de la cotización anterior que es el mismo trabajo (ej. "C-0412" o "C-0412#2"). Vacío si no hay una igual.' }
             },
             required: ['nombre', 'descripcion', 'cantidades']
           }
